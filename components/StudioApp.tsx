@@ -310,6 +310,7 @@ export default function StudioApp() {
             pollingUrl: job.polling_url,
             jobId: job.id,
             model: videoModel,
+            ownershipToken: job.ownershipToken,
           }),
         });
         const data = await readJson<VideoPollResponse>(response);

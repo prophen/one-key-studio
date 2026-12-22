@@ -11,8 +11,8 @@ import {
 import { jsonError } from "@/lib/parse";
 import { enforceLiveRateLimit } from "@/lib/rate-limit";
 import {
+  createOwnershipToken,
   createSessionId,
-  jobOwnershipCookie,
   readSessionId,
   sessionCookie,
 } from "@/lib/session";
@@ -55,6 +55,7 @@ export async function POST(request: Request) {
       id: job.id,
       polling_url: `demo://${job.id}`,
       status: "pending",
+      ownershipToken: "demo",
       telemetry: demoTelemetry({
         endpoint: "POST /api/v1/videos",
         model,
@@ -151,11 +152,11 @@ export async function POST(request: Request) {
     id: payload.id,
     polling_url: payload.polling_url,
     status: payload.status ?? "pending",
+    ownershipToken: createOwnershipToken(payload.id, sessionId),
     telemetry,
   });
   if (!existingSession) {
     result.headers.append("Set-Cookie", sessionCookie(sessionId));
   }
-  result.headers.append("Set-Cookie", jobOwnershipCookie(request, payload.id, sessionId));
   return result;
 }

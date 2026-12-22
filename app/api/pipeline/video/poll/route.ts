@@ -12,6 +12,7 @@ type Body = {
   pollingUrl?: string;
   jobId?: string;
   model?: string;
+  ownershipToken?: string;
 };
 
 export async function POST(request: Request) {
@@ -56,7 +57,7 @@ export async function POST(request: Request) {
   }
 
   if (!body.pollingUrl) return jsonError("pollingUrl is required");
-  if (body.jobId && !ownsJob(request, body.jobId)) {
+  if (!body.jobId || !ownsJob(request, body.jobId, body.ownershipToken)) {
     return jsonError("This video job does not belong to the current session", 403);
   }
 
@@ -87,7 +88,7 @@ export async function POST(request: Request) {
   };
 
   const jobId = payload.id ?? body.jobId ?? "";
-  if (jobId && !ownsJob(request, jobId)) {
+  if (!jobId || !ownsJob(request, jobId, body.ownershipToken)) {
     return jsonError("This video job does not belong to the current session", 403);
   }
 
@@ -96,7 +97,7 @@ export async function POST(request: Request) {
   const playableUrl = signed
     ? signed
     : unsigned && jobId
-      ? `/api/pipeline/video/proxy?jobId=${encodeURIComponent(jobId)}&pollingUrl=${encodeURIComponent(pollingUrl.toString())}`
+      ? `/api/pipeline/video/proxy?jobId=${encodeURIComponent(jobId)}&pollingUrl=${encodeURIComponent(pollingUrl.toString())}&ownershipToken=${encodeURIComponent(body.ownershipToken ?? "")}`
       : null;
 
   return Response.json({

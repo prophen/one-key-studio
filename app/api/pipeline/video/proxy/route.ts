@@ -14,8 +14,9 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const pollingUrlRaw = searchParams.get("pollingUrl");
   const jobId = searchParams.get("jobId");
+  const ownershipToken = searchParams.get("ownershipToken");
   if (!pollingUrlRaw) return jsonError("pollingUrl is required");
-  if (!jobId || !ownsJob(request, jobId)) {
+  if (!jobId || !ownsJob(request, jobId, ownershipToken)) {
     return jsonError("This video job does not belong to the current session", 403);
   }
 

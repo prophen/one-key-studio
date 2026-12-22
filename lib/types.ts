@@ -70,6 +70,7 @@ export type VideoSubmitResponse = {
   id: string;
   polling_url: string;
   status: string;
+  ownershipToken: string;
   telemetry: Telemetry;
 };
 
