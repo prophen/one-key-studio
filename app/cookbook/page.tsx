@@ -1,0 +1,54 @@
+import Link from "next/link";
+
+const SCRIPTS = [
+  {
+    file: "01-audio-to-storyboard.ts",
+    title: "Audio or text → storyboard",
+    detail: "POST /api/v1/chat/completions with input_audio or a text brief.",
+  },
+  {
+    file: "02-generate-keyframe.ts",
+    title: "Generate a keyframe",
+    detail: "POST /api/v1/images with response_format: \"url\".",
+  },
+  {
+    file: "03-image-to-video.ts",
+    title: "Image-to-video",
+    detail: "POST /api/v1/videos with frame_images, then poll polling_url.",
+  },
+  {
+    file: "04-tts-and-video-foley.ts",
+    title: "TTS narration and video Foley",
+    detail: "POST /api/v1/audio/speech for speech or video-matched Foley.",
+  },
+];
+
+export default function CookbookPage() {
+  return (
+    <div className="min-h-screen bg-[#07090f] px-4 py-10 text-slate-100">
+      <div className="mx-auto max-w-3xl">
+        <Link href="/" className="text-sm text-cyan-300">
+          ← Back to studio
+        </Link>
+        <h1 className="mt-4 text-3xl font-semibold">One-Key Studio cookbook</h1>
+        <p className="mt-3 text-slate-400">
+          Four standalone TypeScript scripts that call OpenRouter with Node 20+ native
+          fetch. Set <code>OPENROUTER_API_KEY</code>, then run a script with{" "}
+          <code>npx tsx cookbook/01-audio-to-storyboard.ts</code>.
+        </p>
+        <ul className="mt-8 space-y-4">
+          {SCRIPTS.map((script) => (
+            <li
+              key={script.file}
+              className="rounded-2xl border border-white/10 bg-white/[0.03] p-4"
+            >
+              <p className="font-medium">{script.title}</p>
+              <p className="mt-1 text-sm text-slate-400">{script.detail}</p>
+              <code className="mt-2 block text-xs text-cyan-200">cookbook/{script.file}</code>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
