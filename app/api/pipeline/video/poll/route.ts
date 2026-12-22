@@ -2,7 +2,7 @@ import { shouldUseDemo } from "@/lib/config";
 import { demoJobStatus, getDemoJob } from "@/lib/demo-jobs";
 import { demoTelemetry, openRouterFetch, readErrorMessage } from "@/lib/openrouter";
 import { jsonError } from "@/lib/parse";
-import { ownsJob, readSessionId } from "@/lib/session";
+import { ownsJob } from "@/lib/session";
 import { assertOpenRouterHttpsUrl } from "@/lib/ssrf";
 
 export const dynamic = "force-dynamic";
@@ -56,7 +56,7 @@ export async function POST(request: Request) {
   }
 
   if (!body.pollingUrl) return jsonError("pollingUrl is required");
-  if (body.jobId && !ownsJob(body.jobId, readSessionId(request))) {
+  if (body.jobId && !ownsJob(request, body.jobId)) {
     return jsonError("This video job does not belong to the current session", 403);
   }
 
@@ -87,7 +87,7 @@ export async function POST(request: Request) {
   };
 
   const jobId = payload.id ?? body.jobId ?? "";
-  if (jobId && !ownsJob(jobId, readSessionId(request))) {
+  if (jobId && !ownsJob(request, jobId)) {
     return jsonError("This video job does not belong to the current session", 403);
   }
 

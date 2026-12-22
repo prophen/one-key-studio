@@ -290,6 +290,7 @@ export default function StudioApp() {
       const data = await readJson<ImageResponse>(response);
       setImageUrl(data.imageUrl);
       setVideoUrl(null);
+      setProviderVideoUrl(null);
       updateTelemetry("image", data.telemetry);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Image generation failed");
@@ -370,6 +371,10 @@ export default function StudioApp() {
   }
 
   async function runAudio() {
+    if (audioMode === "foley" && !demoMode && !providerVideoUrl) {
+      setError("Live Foley needs the current clip's signed video URL. Generate a new clip first.");
+      return;
+    }
     setBusy("audio");
     setError(null);
     try {
@@ -710,7 +715,11 @@ export default function StudioApp() {
               />
               <button
                 type="button"
-                disabled={busy !== null || !storyboard.narrationScript}
+                disabled={
+                  busy !== null ||
+                  !storyboard.narrationScript ||
+                  (audioMode === "foley" && !demoMode && !providerVideoUrl)
+                }
                 onClick={runAudio}
                 className="ml-auto rounded-full bg-cyan-300 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50"
               >

@@ -12,8 +12,8 @@ import { jsonError } from "@/lib/parse";
 import { enforceLiveRateLimit } from "@/lib/rate-limit";
 import {
   createSessionId,
+  jobOwnershipCookie,
   readSessionId,
-  rememberJob,
   sessionCookie,
 } from "@/lib/session";
 
@@ -93,6 +93,9 @@ export async function POST(request: Request) {
   const limited = enforceLiveRateLimit(request);
   if (limited) return limited;
 
+  const existingSession = readSessionId(request);
+  const sessionId = existingSession ?? createSessionId();
+
   const requestBody: Record<string, unknown> = {
     model,
     prompt,
@@ -144,10 +147,6 @@ export async function POST(request: Request) {
     telemetry.generationId = payload.generation_id ?? payload.id;
   }
 
-  const existingSession = readSessionId(request);
-  const sessionId = existingSession ?? createSessionId();
-  rememberJob(payload.id, sessionId);
-
   const result = Response.json({
     id: payload.id,
     polling_url: payload.polling_url,
@@ -157,5 +156,6 @@ export async function POST(request: Request) {
   if (!existingSession) {
     result.headers.append("Set-Cookie", sessionCookie(sessionId));
   }
+  result.headers.append("Set-Cookie", jobOwnershipCookie(request, payload.id, sessionId));
   return result;
 }

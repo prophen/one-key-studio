@@ -1,6 +1,6 @@
 import { getApiKey, openRouterHeaders } from "@/lib/config";
 import { jsonError } from "@/lib/parse";
-import { ownsJob, readSessionId } from "@/lib/session";
+import { ownsJob } from "@/lib/session";
 import { assertOpenRouterHttpsUrl } from "@/lib/ssrf";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +15,7 @@ export async function GET(request: Request) {
   const pollingUrlRaw = searchParams.get("pollingUrl");
   const jobId = searchParams.get("jobId");
   if (!pollingUrlRaw) return jsonError("pollingUrl is required");
-  if (!jobId || !ownsJob(jobId, readSessionId(request))) {
+  if (!jobId || !ownsJob(request, jobId)) {
     return jsonError("This video job does not belong to the current session", 403);
   }
 
