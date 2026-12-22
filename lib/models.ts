@@ -17,6 +17,8 @@ type CacheEntry = {
 let cache: CacheEntry | null = null;
 const TTL_MS = 5 * 60 * 1000;
 
+const VOICE_OPTIONAL_OR_REJECTED = new Set(["qwen/qwen-audio-3.1-tts-next"]);
+
 type CatalogModel = {
   id?: string;
   name?: string;
@@ -30,10 +32,19 @@ type CatalogModel = {
       }
   >;
   supported_frame_images?: string[];
+  supported_durations?: number[];
+  supported_resolutions?: string[] | null;
+  supported_aspect_ratios?: string[] | null;
+  generate_audio?: boolean;
   output_modalities?: Array<{
     type?: string;
     supported_parameters?: {
       voice?: { type?: string; values?: string[] };
+      response_format?: { type?: string; values?: string[] };
+      generate_audio?: { type?: string };
+      duration?: { values?: number[] };
+      resolution?: { values?: string[] };
+      aspect_ratio?: { values?: string[] };
     };
   }>;
 };
@@ -55,17 +66,33 @@ function modalityTypes(model: CatalogModel): string[] {
   return [...fromArch, ...fromInput].filter(Boolean);
 }
 
+function isPublicModelId(id: string): boolean {
+  return !id.startsWith("@") && !id.startsWith("preset/");
+}
+
 function toOption(model: CatalogModel): ModelOption | null {
-  if (!model.id) return null;
-  const voiceValues =
-    model.output_modalities?.find((item) => item.type === "speech")
-      ?.supported_parameters?.voice?.values ?? [];
+  if (!model.id || !isPublicModelId(model.id)) return null;
+  const speech = model.output_modalities?.find((item) => item.type === "speech");
+  const video = model.output_modalities?.find((item) => item.type === "video");
+  const voiceValues = speech?.supported_parameters?.voice?.values ?? [];
+  const durations = (model.supported_durations ?? video?.supported_parameters?.duration?.values ?? [])
+    .filter((value) => value > 0);
   return {
     id: model.id,
     name: model.name || model.id,
     description: model.description,
     supportsFoley: modalityTypes(model).includes("video"),
     defaultVoice: DEFAULT_VOICES[model.id] ?? voiceValues[0],
+    omitVoice: VOICE_OPTIONAL_OR_REJECTED.has(model.id),
+    responseFormats: speech?.supported_parameters?.response_format?.values,
+    durations: durations.length ? durations : undefined,
+    resolutions:
+      model.supported_resolutions ?? video?.supported_parameters?.resolution?.values ?? undefined,
+    aspectRatios:
+      model.supported_aspect_ratios ??
+      video?.supported_parameters?.aspect_ratio?.values ??
+      undefined,
+    generateAudioToggle: Boolean(video?.supported_parameters?.generate_audio),
   };
 }
 
@@ -76,19 +103,20 @@ function preferCurated(
 ): ModelOption[] {
   const byId = new Map(live.map((item) => [item.id, item]));
   const preferred = curated
-    .map((item) => byId.get(item.id) ?? item)
+    .map((item) => {
+      const liveItem = byId.get(item.id);
+      return liveItem ? { ...item, ...liveItem, name: liveItem.name || item.name } : item;
+    })
     .filter((item, index, arr) => arr.findIndex((x) => x.id === item.id) === index);
   const extras = live.filter((item) => !preferred.some((p) => p.id === item.id));
   return [...preferred, ...extras].slice(0, limit);
 }
 
 async function fetchCatalog(url: string): Promise<CatalogModel[]> {
-  const headers: HeadersInit = { Accept: "application/json" };
-  const key = getApiKey();
-  if (key) {
-    headers.Authorization = `Bearer ${key}`;
-  }
-  const response = await fetch(url, { headers, next: { revalidate: 300 } });
+  const response = await fetch(url, {
+    headers: { Accept: "application/json" },
+    next: { revalidate: 300 },
+  });
   if (!response.ok) {
     throw new Error(`Catalog ${url} failed (${response.status})`);
   }
@@ -175,4 +203,12 @@ export async function getModels(): Promise<ModelsResponse> {
     cache = { expiresAt: Date.now() + TTL_MS, value };
     return value;
   }
+}
+
+export async function findModel(
+  stage: keyof Pick<ModelsResponse, "storyboard" | "image" | "video" | "audio" | "foley">,
+  id: string,
+): Promise<ModelOption | undefined> {
+  const models = await getModels();
+  return models[stage].find((item) => item.id === id);
 }

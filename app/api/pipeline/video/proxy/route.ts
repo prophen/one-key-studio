@@ -1,5 +1,6 @@
 import { getApiKey, openRouterHeaders } from "@/lib/config";
 import { jsonError } from "@/lib/parse";
+import { ownsJob, readSessionId } from "@/lib/session";
 import { assertOpenRouterHttpsUrl } from "@/lib/ssrf";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +13,11 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const pollingUrlRaw = searchParams.get("pollingUrl");
+  const jobId = searchParams.get("jobId");
   if (!pollingUrlRaw) return jsonError("pollingUrl is required");
+  if (!jobId || !ownsJob(jobId, readSessionId(request))) {
+    return jsonError("This video job does not belong to the current session", 403);
+  }
 
   let pollingUrl: URL;
   try {
@@ -51,8 +56,12 @@ export async function GET(request: Request) {
     return jsonError(error instanceof Error ? error.message : "Invalid unsigned URL");
   }
 
+  const range = request.headers.get("range");
   const videoRes = await fetch(contentUrl, {
-    headers: { Authorization: `Bearer ${apiKey}` },
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      ...(range ? { Range: range } : {}),
+    },
     redirect: "error",
   });
 
@@ -60,11 +69,18 @@ export async function GET(request: Request) {
     return jsonError("Unable to download video content", videoRes.status);
   }
 
+  const headers = new Headers({
+    "Content-Type": videoRes.headers.get("Content-Type") || "video/mp4",
+    "Cache-Control": "private, max-age=60",
+    "Accept-Ranges": videoRes.headers.get("Accept-Ranges") || "bytes",
+  });
+  const contentRange = videoRes.headers.get("Content-Range");
+  const contentLength = videoRes.headers.get("Content-Length");
+  if (contentRange) headers.set("Content-Range", contentRange);
+  if (contentLength) headers.set("Content-Length", contentLength);
+
   return new Response(videoRes.body, {
-    status: 200,
-    headers: {
-      "Content-Type": videoRes.headers.get("Content-Type") || "video/mp4",
-      "Cache-Control": "private, max-age=60",
-    },
+    status: videoRes.status,
+    headers,
   });
 }

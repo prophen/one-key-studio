@@ -1,6 +1,7 @@
 import { ENDPOINTS, shouldUseDemo } from "@/lib/config";
 import { createDemoJob } from "@/lib/demo-jobs";
 import { simulateLatency } from "@/lib/demo";
+import { findModel } from "@/lib/models";
 import {
   demoTelemetry,
   openRouterFetch,
@@ -9,6 +10,12 @@ import {
 } from "@/lib/openrouter";
 import { jsonError } from "@/lib/parse";
 import { enforceLiveRateLimit } from "@/lib/rate-limit";
+import {
+  createSessionId,
+  readSessionId,
+  rememberJob,
+  sessionCookie,
+} from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -56,33 +63,58 @@ export async function POST(request: Request) {
     });
   }
 
-  if (imageUrl.startsWith("data:")) {
+  if (imageUrl.startsWith("data:image/svg")) {
+    return jsonError("Live image-to-video cannot use a Demo Mode SVG keyframe.");
+  }
+  if (
+    imageUrl.startsWith("data:") &&
+    !/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(imageUrl)
+  ) {
+    return jsonError("Live image-to-video needs a signed image URL or a PNG/JPEG/WebP data URL.");
+  }
+
+  const catalogModel = await findModel("video", model);
+  if (catalogModel?.durations?.length && !catalogModel.durations.includes(duration)) {
     return jsonError(
-      "Live image-to-video needs a signed image URL. Generate the keyframe in Live Mode so OpenRouter can return response_format=url.",
+      `Duration ${duration}s is not supported by ${model}. Supported: ${catalogModel.durations.join(", ")}`,
+    );
+  }
+  if (catalogModel?.resolutions?.length && !catalogModel.resolutions.includes(resolution)) {
+    return jsonError(
+      `Resolution ${resolution} is not supported by ${model}. Supported: ${catalogModel.resolutions.join(", ")}`,
+    );
+  }
+  if (catalogModel?.aspectRatios?.length && !catalogModel.aspectRatios.includes(aspectRatio)) {
+    return jsonError(
+      `Aspect ratio ${aspectRatio} is not supported by ${model}. Supported: ${catalogModel.aspectRatios.join(", ")}`,
     );
   }
 
   const limited = enforceLiveRateLimit(request);
   if (limited) return limited;
 
+  const requestBody: Record<string, unknown> = {
+    model,
+    prompt,
+    duration,
+    resolution,
+    aspect_ratio: aspectRatio,
+    frame_images: [
+      {
+        type: "image_url",
+        image_url: { url: imageUrl },
+        frame_type: "first_frame",
+      },
+    ],
+  };
+  if (catalogModel?.generateAudioToggle) {
+    requestBody.generate_audio = false;
+  }
+
   const startedAt = Date.now();
   const response = await openRouterFetch(ENDPOINTS.videos, {
     method: "POST",
-    body: JSON.stringify({
-      model,
-      prompt,
-      duration,
-      resolution,
-      aspect_ratio: aspectRatio,
-      generate_audio: false,
-      frame_images: [
-        {
-          type: "image_url",
-          image_url: { url: imageUrl },
-          frame_type: "first_frame",
-        },
-      ],
-    }),
+    body: JSON.stringify(requestBody),
   });
 
   if (!response.ok) {
@@ -112,10 +144,18 @@ export async function POST(request: Request) {
     telemetry.generationId = payload.generation_id ?? payload.id;
   }
 
-  return Response.json({
+  const existingSession = readSessionId(request);
+  const sessionId = existingSession ?? createSessionId();
+  rememberJob(payload.id, sessionId);
+
+  const result = Response.json({
     id: payload.id,
     polling_url: payload.polling_url,
     status: payload.status ?? "pending",
     telemetry,
   });
+  if (!existingSession) {
+    result.headers.append("Set-Cookie", sessionCookie(sessionId));
+  }
+  return result;
 }

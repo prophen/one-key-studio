@@ -1,6 +1,7 @@
-import { ENDPOINTS, shouldUseDemo, siteUrl } from "@/lib/config";
+import { ENDPOINTS, shouldUseDemo } from "@/lib/config";
 import { DEFAULT_VOICES } from "@/lib/curated-models";
 import { demoNarrationUrl, simulateLatency } from "@/lib/demo";
+import { findModel } from "@/lib/models";
 import {
   demoTelemetry,
   openRouterFetch,
@@ -22,11 +23,23 @@ type Body = {
   voice?: string;
 };
 
-function absolutize(url: string): string {
-  if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("data:")) {
-    return url;
+function isPublicHttpUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    const host = parsed.hostname.toLowerCase();
+    return host !== "localhost" && host !== "127.0.0.1" && host !== "::1";
+  } catch {
+    return false;
   }
-  return `${siteUrl().replace(/\/$/, "")}${url.startsWith("/") ? url : `/${url}`}`;
+}
+
+function pickFormat(formats: string[] | undefined): string {
+  if (!formats?.length) return "mp3";
+  if (formats.includes("mp3")) return "mp3";
+  if (formats.includes("wav")) return "wav";
+  if (formats.includes("pcm")) return "pcm";
+  return formats[0] ?? "mp3";
 }
 
 export async function POST(request: Request) {
@@ -62,19 +75,21 @@ export async function POST(request: Request) {
 
   if (mode === "foley") {
     if (!body.videoUrl) return jsonError("videoUrl is required for Foley");
-    const absolute = absolutize(body.videoUrl);
-    if (!absolute.startsWith("https://") && !absolute.startsWith("http://")) {
-      return jsonError("Foley needs a public http(s) video URL");
+    if (!isPublicHttpUrl(body.videoUrl)) {
+      return jsonError(
+        "Foley needs a public HTTPS video URL that the provider can download. Signed OpenRouter clip URLs work; localhost proxy URLs do not.",
+      );
     }
   }
 
   const limited = enforceLiveRateLimit(request);
   if (limited) return limited;
 
+  const catalogModel = await findModel(mode === "foley" ? "foley" : "audio", model);
   const payload: Record<string, unknown> = {
     model,
     input,
-    response_format: "mp3",
+    response_format: pickFormat(catalogModel?.responseFormats),
     output_delivery: "url",
   };
 
@@ -82,11 +97,11 @@ export async function POST(request: Request) {
     payload.input_references = [
       {
         type: "video_url",
-        video_url: { url: absolutize(body.videoUrl) },
+        video_url: { url: body.videoUrl },
       },
     ];
-  } else {
-    const voice = body.voice || DEFAULT_VOICES[model];
+  } else if (!catalogModel?.omitVoice) {
+    const voice = body.voice || catalogModel?.defaultVoice || DEFAULT_VOICES[model];
     if (voice) payload.voice = voice;
   }
 

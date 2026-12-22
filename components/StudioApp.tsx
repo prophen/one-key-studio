@@ -87,6 +87,7 @@ export default function StudioApp() {
   const [audioMode, setAudioMode] = useState<AudioMode>("tts");
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [providerVideoUrl, setProviderVideoUrl] = useState<string | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [videoStatus, setVideoStatus] = useState<string>("idle");
   const [videoProgress, setVideoProgress] = useState<number | null>(null);
@@ -155,6 +156,24 @@ export default function StudioApp() {
   const selectedAudioModel = audioOptions.some((item) => item.id === audioModel)
     ? audioModel
     : (audioOptions[0]?.id ?? audioModel);
+  const selectedAudioOption = audioOptions.find((item) => item.id === selectedAudioModel);
+  const selectedVideoOption = (models?.video ?? []).find((item) => item.id === videoModel);
+  const videoDurations = (
+    selectedVideoOption?.durations?.length ? selectedVideoOption.durations : [4, 6, 8]
+  ).toSorted((a, b) => a - b);
+  const videoResolutions = selectedVideoOption?.resolutions?.length
+    ? selectedVideoOption.resolutions
+    : ["720p", "1080p"];
+  const videoAspects = selectedVideoOption?.aspectRatios?.length
+    ? selectedVideoOption.aspectRatios
+    : ["16:9", "9:16"];
+  const clipDuration = videoDurations.includes(duration) ? duration : (videoDurations[0] ?? 4);
+  const clipResolution = videoResolutions.includes(resolution)
+    ? resolution
+    : (videoResolutions.includes("720p") ? "720p" : (videoResolutions[0] ?? "720p"));
+  const clipAspect = videoAspects.includes(aspectRatio)
+    ? aspectRatio
+    : (videoAspects[0] ?? "16:9");
 
   const snippetParams: SnippetParams = {
     storyboardModel,
@@ -166,10 +185,10 @@ export default function StudioApp() {
     motionPrompt: storyboard.motionPrompt,
     narrationScript: storyboard.narrationScript,
     aspectRatio,
-    duration,
-    resolution,
+    duration: clipDuration,
+    resolution: clipResolution,
     imageUrl: imageUrl && !imageUrl.startsWith("data:") ? imageUrl : "",
-    videoUrl: videoUrl && videoUrl.startsWith("http") ? videoUrl : "",
+    videoUrl: providerVideoUrl ?? (videoUrl && videoUrl.startsWith("http") ? videoUrl : ""),
     audioMode,
     hasAudioClip: Boolean(audioClip),
   };
@@ -180,7 +199,20 @@ export default function StudioApp() {
       curl: storyboardCurl(snippetParams),
     },
     image: { ts: imageTypescript(snippetParams), curl: imageCurl(snippetParams) },
-    video: { ts: videoTypescript(snippetParams), curl: videoCurl(snippetParams) },
+    video: {
+      ts: videoTypescript({
+        ...snippetParams,
+        aspectRatio: (clipAspect as AspectRatio) || snippetParams.aspectRatio,
+        duration: clipDuration,
+        resolution: clipResolution,
+      }),
+      curl: videoCurl({
+        ...snippetParams,
+        aspectRatio: (clipAspect as AspectRatio) || snippetParams.aspectRatio,
+        duration: clipDuration,
+        resolution: clipResolution,
+      }),
+    },
     audio: { ts: audioTypescript(snippetParams), curl: audioCurl(snippetParams) },
   };
 
@@ -284,6 +316,7 @@ export default function StudioApp() {
         setVideoProgress(data.progress);
         if (data.status === "completed" && data.playableUrl) {
           setVideoUrl(data.playableUrl);
+          setProviderVideoUrl(data.providerVideoUrl);
           setBusy(null);
           return;
         }
@@ -310,6 +343,7 @@ export default function StudioApp() {
     setBusy("video");
     setError(null);
     setVideoUrl(null);
+    setProviderVideoUrl(null);
     setVideoStatus("pending");
     try {
       const response = await fetch("/api/pipeline/video", {
@@ -320,9 +354,9 @@ export default function StudioApp() {
           model: videoModel,
           prompt: storyboard.motionPrompt,
           imageUrl,
-          duration,
-          resolution,
-          aspectRatio,
+          duration: clipDuration,
+          resolution: clipResolution,
+          aspectRatio: clipAspect,
         }),
       });
       const job = await readJson<VideoSubmitResponse>(response);
@@ -350,7 +384,8 @@ export default function StudioApp() {
             audioMode === "foley"
               ? storyboard.motionPrompt || storyboard.narrationScript
               : storyboard.narrationScript,
-          videoUrl,
+          videoUrl: audioMode === "foley" ? providerVideoUrl : videoUrl,
+          voice: selectedAudioOption?.omitVoice ? undefined : selectedAudioOption?.defaultVoice,
         }),
       });
       const data = await readJson<AudioResponse>(response);
@@ -588,26 +623,30 @@ export default function StudioApp() {
               />
               <label className="text-sm text-slate-300">
                 Duration
-                <input
-                  type="number"
-                  min={4}
-                  max={8}
-                  value={duration}
+                <select
+                  value={clipDuration}
                   onChange={(event) => setDuration(Number(event.target.value))}
-                  className="ml-2 w-16 rounded-lg border border-white/10 bg-black/40 px-2 py-1"
-                />
-                s
+                  className="ml-2 rounded-lg border border-white/10 bg-black/40 px-2 py-1"
+                >
+                  {videoDurations.map((value) => (
+                    <option key={value} value={value}>
+                      {value}s
+                    </option>
+                  ))}
+                </select>
               </label>
               <label className="text-sm text-slate-300">
                 Resolution
                 <select
-                  value={resolution}
+                  value={clipResolution}
                   onChange={(event) => setResolution(event.target.value)}
                   className="ml-2 rounded-lg border border-white/10 bg-black/40 px-2 py-1"
                 >
-                  <option value="720p">720p</option>
-                  <option value="480p">480p</option>
-                  <option value="1080p">1080p</option>
+                  {videoResolutions.map((value) => (
+                    <option key={value} value={value}>
+                      {value}
+                    </option>
+                  ))}
                 </select>
               </label>
               <button

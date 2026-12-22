@@ -9,6 +9,12 @@ export type ModelOption = {
   description?: string;
   supportsFoley?: boolean;
   defaultVoice?: string;
+  omitVoice?: boolean;
+  responseFormats?: string[];
+  durations?: number[];
+  resolutions?: string[];
+  aspectRatios?: string[];
+  generateAudioToggle?: boolean;
 };
 
 export type ModelsResponse = {
@@ -74,6 +80,7 @@ export type VideoPollResponse = {
   statusDetail: string | null;
   playableUrl: string | null;
   downloadUrl: string | null;
+  providerVideoUrl: string | null;
   expiresAt: number | null;
   error: string | null;
   telemetry: Telemetry;

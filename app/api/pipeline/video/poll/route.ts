@@ -2,6 +2,7 @@ import { shouldUseDemo } from "@/lib/config";
 import { demoJobStatus, getDemoJob } from "@/lib/demo-jobs";
 import { demoTelemetry, openRouterFetch, readErrorMessage } from "@/lib/openrouter";
 import { jsonError } from "@/lib/parse";
+import { ownsJob, readSessionId } from "@/lib/session";
 import { assertOpenRouterHttpsUrl } from "@/lib/ssrf";
 
 export const dynamic = "force-dynamic";
@@ -39,6 +40,7 @@ export async function POST(request: Request) {
       statusDetail: done ? null : status === "pending" ? "queued" : "generating",
       playableUrl: done ? "/demo/clip.mp4" : null,
       downloadUrl: done ? "/demo/clip.mp4" : null,
+      providerVideoUrl: null,
       expiresAt: null,
       error: null,
       telemetry: demoTelemetry({
@@ -54,6 +56,9 @@ export async function POST(request: Request) {
   }
 
   if (!body.pollingUrl) return jsonError("pollingUrl is required");
+  if (body.jobId && !ownsJob(body.jobId, readSessionId(request))) {
+    return jsonError("This video job does not belong to the current session", 403);
+  }
 
   let pollingUrl: URL;
   try {
@@ -81,21 +86,27 @@ export async function POST(request: Request) {
     generation_id?: string;
   };
 
+  const jobId = payload.id ?? body.jobId ?? "";
+  if (jobId && !ownsJob(jobId, readSessionId(request))) {
+    return jsonError("This video job does not belong to the current session", 403);
+  }
+
   const signed = payload.urls?.[0] ?? null;
   const unsigned = payload.unsigned_urls?.[0] ?? null;
   const playableUrl = signed
     ? signed
-    : unsigned && payload.id
-      ? `/api/pipeline/video/proxy?jobId=${encodeURIComponent(payload.id)}&pollingUrl=${encodeURIComponent(pollingUrl.toString())}`
+    : unsigned && jobId
+      ? `/api/pipeline/video/proxy?jobId=${encodeURIComponent(jobId)}&pollingUrl=${encodeURIComponent(pollingUrl.toString())}`
       : null;
 
   return Response.json({
-    id: payload.id ?? body.jobId ?? "",
+    id: jobId,
     status: payload.status ?? "pending",
     progress: payload.progress ?? null,
     statusDetail: payload.status_detail ?? null,
     playableUrl,
     downloadUrl: playableUrl,
+    providerVideoUrl: signed,
     expiresAt: payload.expires_at ?? null,
     error: payload.error ?? null,
     telemetry: {

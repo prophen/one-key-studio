@@ -17,9 +17,19 @@ export const ENDPOINTS = {
   chatModels: `${OPENROUTER_ORIGIN}/api/v1/models?input_modalities=audio&output_modalities=text&limit=20`,
 } as const;
 
+const PLACEHOLDER_KEYS = new Set([
+  "your_openrouter_api_key_here",
+  "changeme",
+  "placeholder",
+  "replace_me",
+]);
+
 export function getApiKey(): string | undefined {
   const key = process.env.OPENROUTER_API_KEY?.trim();
-  return key ? key : undefined;
+  if (!key) return undefined;
+  if (PLACEHOLDER_KEYS.has(key.toLowerCase())) return undefined;
+  if (key.toLowerCase().includes("your_openrouter_api_key")) return undefined;
+  return key;
 }
 
 export function isForcedDemoMode(): boolean {

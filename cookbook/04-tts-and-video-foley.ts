@@ -27,13 +27,13 @@ const input =
 const body: Record<string, unknown> = {
   model,
   input,
-  response_format: "mp3",
+  response_format: process.env.RESPONSE_FORMAT || (model.includes("gemini") ? "wav" : "mp3"),
   output_delivery: "url",
 };
 
 if (foley && videoUrl) {
   body.input_references = [{ type: "video_url", video_url: { url: videoUrl } }];
-} else {
+} else if (process.env.VOICE || model === "hexgrad/kokoro-82m") {
   body.voice = process.env.VOICE || "af_heart";
 }
 
