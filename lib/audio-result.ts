@@ -1,13 +1,7 @@
 import type { AudioMode } from "@/lib/types";
 
-export function shouldDropAudioAfterVisualChange(
-  resultMode: AudioMode | null,
-  resultScript: string | null,
-  currentScript: string,
-): boolean {
-  if (resultMode === "foley") return true;
-  if (resultMode === "tts") return resultScript !== currentScript;
-  return false;
+function spokenScript(value: string | null): string {
+  return (value ?? "").trim();
 }
 
 export function narrationStillMatches(
@@ -15,5 +9,14 @@ export function narrationStillMatches(
   resultScript: string | null,
   currentScript: string,
 ): boolean {
-  return resultMode !== "tts" || resultScript === currentScript;
+  return resultMode !== "tts" || spokenScript(resultScript) === currentScript.trim();
+}
+
+export function shouldDropAudioAfterVisualChange(
+  resultMode: AudioMode | null,
+  resultScript: string | null,
+  currentScript: string,
+): boolean {
+  if (resultMode === "foley") return true;
+  return !narrationStillMatches(resultMode, resultScript, currentScript);
 }

@@ -22,6 +22,15 @@ test("changed narration is dropped after a visual step", () => {
   assert.equal(narrationStillMatches("foley", null, "Meet the moon gardener."), true);
 });
 
+test("leading and trailing whitespace do not discard matching narration", () => {
+  const spoken = "Meet the firefly librarian.";
+  assert.equal(narrationStillMatches("tts", spoken, `  ${spoken}\n`), true);
+  assert.equal(narrationStillMatches("tts", `\n${spoken}  `, spoken), true);
+  assert.equal(shouldDropAudioAfterVisualChange("tts", spoken, `${spoken} `), false);
+  assert.equal(shouldDropAudioAfterVisualChange("tts", ` ${spoken}`, spoken), false);
+  assert.equal(shouldDropAudioAfterVisualChange("foley", spoken, spoken), true);
+});
+
 test("voice-note snippets read a WAV file instead of embedding base64", () => {
   const params = {
     storyboardModel: "~google/gemini-flash-latest",

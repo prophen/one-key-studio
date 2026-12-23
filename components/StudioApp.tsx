@@ -451,7 +451,7 @@ export default function StudioApp() {
       const data = await readJson<AudioResponse>(response);
       setAudioUrl(data.audioUrl);
       setAudioResultMode(audioMode);
-      setAudioResultScript(audioMode === "tts" ? storyboard.narrationScript : null);
+      setAudioResultScript(audioMode === "tts" ? storyboard.narrationScript.trim() : null);
       updateTelemetry("audio", data.telemetry);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Audio generation failed");
