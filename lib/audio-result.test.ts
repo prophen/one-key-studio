@@ -1,12 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { shouldDropAudioAfterVisualChange } from "@/lib/audio-result";
+import {
+  narrationStillMatches,
+  shouldDropAudioAfterVisualChange,
+} from "@/lib/audio-result";
 import { storyboardCurl, storyboardTypescript } from "@/lib/snippets";
 
 test("narration survives a new keyframe or clip, Foley does not", () => {
-  assert.equal(shouldDropAudioAfterVisualChange("tts"), false);
-  assert.equal(shouldDropAudioAfterVisualChange(null), false);
-  assert.equal(shouldDropAudioAfterVisualChange("foley"), true);
+  assert.equal(shouldDropAudioAfterVisualChange("tts", "Meet the firefly librarian.", "Meet the firefly librarian."), false);
+  assert.equal(shouldDropAudioAfterVisualChange(null, null, "Meet the firefly librarian."), false);
+  assert.equal(shouldDropAudioAfterVisualChange("foley", null, "Meet the firefly librarian."), true);
+});
+
+test("changed narration is dropped after a visual step", () => {
+  assert.equal(
+    shouldDropAudioAfterVisualChange("tts", "Meet the firefly librarian.", "Meet the moon gardener."),
+    true,
+  );
+  assert.equal(narrationStillMatches("tts", "Meet the firefly librarian.", "Meet the moon gardener."), false);
+  assert.equal(narrationStillMatches("tts", "Meet the firefly librarian.", "Meet the firefly librarian."), true);
+  assert.equal(narrationStillMatches("foley", null, "Meet the moon gardener."), true);
 });
 
 test("voice-note snippets read a WAV file instead of embedding base64", () => {

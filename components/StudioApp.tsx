@@ -8,7 +8,10 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { shouldDropAudioAfterVisualChange } from "@/lib/audio-result";
+import {
+  narrationStillMatches,
+  shouldDropAudioAfterVisualChange,
+} from "@/lib/audio-result";
 import { blobToWavBase64 } from "@/lib/browser-audio";
 import { PRESET_BRIEFS } from "@/lib/demo";
 import {
@@ -89,6 +92,7 @@ export default function StudioApp() {
   const [providerVideoUrl, setProviderVideoUrl] = useState<string | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [audioResultMode, setAudioResultMode] = useState<AudioMode | null>(null);
+  const [audioResultScript, setAudioResultScript] = useState<string | null>(null);
   const [videoStatus, setVideoStatus] = useState<string>("idle");
   const [videoProgress, setVideoProgress] = useState<number | null>(null);
   const [busy, setBusy] = useState<StageId | null>(null);
@@ -291,6 +295,7 @@ export default function StudioApp() {
       });
       const data = await readJson<StoryboardResponse>(response);
       setStoryboard(data.storyboard);
+      dropStaleNarration(data.storyboard.narrationScript);
       updateTelemetry("storyboard", data.telemetry);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Storyboard failed");
@@ -299,11 +304,20 @@ export default function StudioApp() {
     }
   }
 
+  function dropStaleNarration(nextScript: string) {
+    if (narrationStillMatches(audioResultMode, audioResultScript, nextScript)) return;
+    setAudioUrl(null);
+    setAudioResultMode(null);
+    setAudioResultScript(null);
+    setTelemetry((prev) => ({ ...prev, audio: null }));
+  }
+
   function clearClipResults() {
     setVideoProgress(null);
-    if (shouldDropAudioAfterVisualChange(audioResultMode)) {
+    if (shouldDropAudioAfterVisualChange(audioResultMode, audioResultScript, storyboard.narrationScript)) {
       setAudioUrl(null);
       setAudioResultMode(null);
+      setAudioResultScript(null);
       setTelemetry((prev) => ({ ...prev, video: null, audio: null }));
       return;
     }
@@ -437,6 +451,7 @@ export default function StudioApp() {
       const data = await readJson<AudioResponse>(response);
       setAudioUrl(data.audioUrl);
       setAudioResultMode(audioMode);
+      setAudioResultScript(audioMode === "tts" ? storyboard.narrationScript : null);
       updateTelemetry("audio", data.telemetry);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Audio generation failed");
@@ -584,9 +599,10 @@ export default function StudioApp() {
               <Field
                 label="Narration script"
                 value={storyboard.narrationScript}
-                onChange={(value) =>
-                  setStoryboard((prev) => ({ ...prev, narrationScript: value }))
-                }
+                onChange={(value) => {
+                  setStoryboard((prev) => ({ ...prev, narrationScript: value }));
+                  dropStaleNarration(value);
+                }}
                 multiline
               />
               <Field
@@ -783,7 +799,7 @@ export default function StudioApp() {
             {videoUrl ? (
               <video src={videoUrl} playsInline controls className="mt-4 w-full rounded-2xl border border-white/10" />
             ) : null}
-            {audioUrl ? (
+            {audioUrl && narrationStillMatches(audioResultMode, audioResultScript, storyboard.narrationScript) ? (
               <div className="mt-4 rounded-2xl border border-white/10 bg-black/30 p-4">
                 <audio src={audioUrl} controls className="w-full" />
                 <div className="mt-3 flex justify-end">
