@@ -5,6 +5,7 @@ import { POST as submit } from "@/app/api/pipeline/video/route";
 import { POST as poll } from "@/app/api/pipeline/video/poll/route";
 import { GET as play } from "@/app/api/pipeline/video/proxy/route";
 import { ENDPOINTS } from "@/lib/config";
+import { sessionCookie } from "@/lib/session";
 
 const origin = "https://studio.example";
 
@@ -24,6 +25,11 @@ function browserCookies(responses: Response[]) {
   }
   return [...jar.values()].join("; ");
 }
+
+test("session cookies are Secure only on HTTPS", () => {
+  assert.doesNotMatch(sessionCookie("oks_local"), /Secure/);
+  assert.match(sessionCookie("oks_local", true), /; Secure$/);
+});
 
 test("parallel first clips and later clips remain playable in the same browser", async (t) => {
   const clip = await readFile("public/demo/clip.mp4");
@@ -54,6 +60,9 @@ test("parallel first clips and later clips remain playable in the same browser",
     const response = await submit(post({ prompt: "Fireflies", imageUrl: origin + "/frame.png" }, cookie));
     assert.equal(response.status, 200);
     const { id, polling_url, ownershipToken } = await response.json();
+    for (const header of response.headers.getSetCookie()) {
+      assert.match(header, /; Secure(?:;|$)/);
+    }
     return { response, body: { jobId: id, pollingUrl: polling_url, ownershipToken } };
   }
 

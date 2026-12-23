@@ -15,6 +15,7 @@ import {
   createSessionId,
   initialJobCookie,
   readSessionId,
+  requestIsSecure,
   sessionCookie,
 } from "@/lib/session";
 
@@ -157,8 +158,9 @@ export async function POST(request: Request) {
     telemetry,
   });
   if (!existingSession) {
-    result.headers.append("Set-Cookie", sessionCookie(sessionId));
-    result.headers.append("Set-Cookie", initialJobCookie(payload.id, sessionId));
+    const secure = requestIsSecure(request);
+    result.headers.append("Set-Cookie", sessionCookie(sessionId, secure));
+    result.headers.append("Set-Cookie", initialJobCookie(payload.id, sessionId, secure));
   }
   return result;
 }

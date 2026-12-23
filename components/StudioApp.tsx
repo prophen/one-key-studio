@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { shouldDropAudioAfterVisualChange } from "@/lib/audio-result";
 import { blobToWavBase64 } from "@/lib/browser-audio";
 import { PRESET_BRIEFS } from "@/lib/demo";
 import {
@@ -87,6 +88,7 @@ export default function StudioApp() {
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [providerVideoUrl, setProviderVideoUrl] = useState<string | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
+  const [audioResultMode, setAudioResultMode] = useState<AudioMode | null>(null);
   const [videoStatus, setVideoStatus] = useState<string>("idle");
   const [videoProgress, setVideoProgress] = useState<number | null>(null);
   const [busy, setBusy] = useState<StageId | null>(null);
@@ -299,8 +301,13 @@ export default function StudioApp() {
 
   function clearClipResults() {
     setVideoProgress(null);
-    setAudioUrl(null);
-    setTelemetry((prev) => ({ ...prev, video: null, audio: null }));
+    if (shouldDropAudioAfterVisualChange(audioResultMode)) {
+      setAudioUrl(null);
+      setAudioResultMode(null);
+      setTelemetry((prev) => ({ ...prev, video: null, audio: null }));
+      return;
+    }
+    setTelemetry((prev) => ({ ...prev, video: null }));
   }
 
   async function runImage() {
@@ -429,6 +436,7 @@ export default function StudioApp() {
       });
       const data = await readJson<AudioResponse>(response);
       setAudioUrl(data.audioUrl);
+      setAudioResultMode(audioMode);
       updateTelemetry("audio", data.telemetry);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Audio generation failed");

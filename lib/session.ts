@@ -33,8 +33,22 @@ export function createSessionId(): string {
   return `oks_${crypto.randomUUID()}`;
 }
 
-export function sessionCookie(id: string): string {
-  return `${SESSION_COOKIE}=${encodeURIComponent(id)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`;
+export function requestIsSecure(request: Request): boolean {
+  const forwarded = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  if (forwarded) return forwarded === "https";
+  try {
+    return new URL(request.url).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function cookieSuffix(secure: boolean): string {
+  return `HttpOnly; SameSite=Lax; Max-Age=86400${secure ? "; Secure" : ""}`;
+}
+
+export function sessionCookie(id: string, secure = false): string {
+  return `${SESSION_COOKIE}=${encodeURIComponent(id)}; Path=/; ${cookieSuffix(secure)}`;
 }
 
 function initialCookieName(jobId: string): string {
@@ -42,8 +56,8 @@ function initialCookieName(jobId: string): string {
 }
 
 // Concurrent first submissions can overwrite the shared cookie before either poll.
-export function initialJobCookie(jobId: string, sessionId: string): string {
-  return `${initialCookieName(jobId)}=${encodeURIComponent(sessionId)}; Path=/api/pipeline/video; HttpOnly; SameSite=Lax; Max-Age=86400`;
+export function initialJobCookie(jobId: string, sessionId: string, secure = false): string {
+  return `${initialCookieName(jobId)}=${encodeURIComponent(sessionId)}; Path=/api/pipeline/video; ${cookieSuffix(secure)}`;
 }
 
 export function createOwnershipToken(jobId: string, sessionId: string): string {

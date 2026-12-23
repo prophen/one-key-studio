@@ -26,14 +26,17 @@ function json(value: unknown): string {
 }
 
 export function storyboardTypescript(params: SnippetParams): string {
+  const prelude = params.hasAudioClip
+    ? `import { readFile } from "node:fs/promises";\n\nconst audio = await readFile(process.env.AUDIO_PATH || "voice-note.wav");\n\n`
+    : "";
   const content = params.hasAudioClip
     ? `[
       { type: "text", text: "Listen to the voice note and turn it into a storyboard JSON object." },
-      { type: "input_audio", input_audio: { data: process.env.AUDIO_BASE64, format: "wav" } },
+      { type: "input_audio", input_audio: { data: audio.toString("base64"), format: "wav" } },
     ]`
     : `[{ type: "text", text: ${JSON.stringify(`Turn this brief into a storyboard JSON object:\\n${params.brief || "A cinematic short scene."}`)} }]`;
 
-  return `const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+  return `${prelude}const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
   method: "POST",
   headers: {
     Authorization: \`Bearer \${process.env.OPENROUTER_API_KEY}\`,
@@ -80,14 +83,42 @@ export function storyboardCurl(params: SnippetParams): string {
     ],
   };
 
-  const quoted = json(body).replace(/'/g, `'\\''`);
-  const data = params.hasAudioClip
-    ? quoted.replace("$AUDIO_BASE64", () => `'"$AUDIO_BASE64"'`)
-    : quoted;
+  if (params.hasAudioClip) {
+    const template = {
+      ...body,
+      messages: [
+        body.messages[0],
+        {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: "Listen to the voice note and turn it into a storyboard JSON object.",
+            },
+            {
+              type: "input_audio",
+              input_audio: { data: "", format: "wav" },
+            },
+          ],
+        },
+      ],
+    };
+    return `# Reads the WAV in Node so the recording never lands in argv or the environment.
+AUDIO_PATH=\${AUDIO_PATH:-voice-note.wav} node --input-type=module -e '
+import { readFileSync } from "node:fs";
+const body = ${JSON.stringify(template)};
+body.messages[1].content[1].input_audio.data = readFileSync(process.env.AUDIO_PATH || "voice-note.wav").toString("base64");
+process.stdout.write(JSON.stringify(body));
+' | curl https://openrouter.ai/api/v1/chat/completions \\
+  -H "Authorization: Bearer $OPENROUTER_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  --data-binary @-`;
+  }
+
   return `curl https://openrouter.ai/api/v1/chat/completions \\
   -H "Authorization: Bearer $OPENROUTER_API_KEY" \\
   -H "Content-Type: application/json" \\
-  -d '${data}'`;
+  -d '${json(body).replace(/'/g, `'\\''`)}'`;
 }
 
 export function imageTypescript(params: SnippetParams): string {
