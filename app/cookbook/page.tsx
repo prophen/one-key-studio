@@ -17,12 +17,12 @@ const SCRIPTS = [
   {
     file: "03-image-to-video.ts",
     title: "Image-to-video",
-    detail: "POST /api/v1/videos with frame_images, then poll polling_url.",
+    detail: "POST /api/v1/videos with frame_images, then poll polling_url. Set FIRST_FRAME_URL to a directly downloadable image URL.",
   },
   {
     file: "04-tts-and-video-foley.ts",
     title: "TTS narration and video Foley",
-    detail: "POST /api/v1/audio/speech for speech or video-matched Foley.",
+    detail: "POST /api/v1/audio/speech for speech or video-matched Foley. Rename or move your narration before running Foley. With the same audio format, Foley overwrites cookbook/out/speech.<format>.",
   },
 ];
 
@@ -42,6 +42,9 @@ export default async function CookbookPage() {
           Four standalone TypeScript scripts that call OpenRouter with Node 20+ native
           fetch. Set <code>OPENROUTER_API_KEY</code>, then run a script with{" "}
           <code>npx tsx cookbook/01-audio-to-storyboard.ts</code>.
+        </p>
+        <p className="mt-3 text-amber-200">
+          These scripts ignore the studio’s Demo Mode. Running them with a live key can spend OpenRouter credits.
         </p>
         <ul className="mt-8 space-y-4">
           {scripts.map((script) => (
