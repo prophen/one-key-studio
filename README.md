@@ -54,7 +54,7 @@ Open [http://localhost:3000](http://localhost:3000). Without a key, the app stay
 | Demo Mode | `OPENROUTER_API_KEY` unset, `OPENROUTER_DEMO_MODE=true`, or the UI toggle | Simulated latency, SVG keyframes, sample clip, WAV narration, telemetry marked **Demo Data** |
 | Live Mode | Key present and Demo Mode off | Real OpenRouter calls, provider headers, usage, and signed media URLs |
 
-Live generation routes apply a per-IP rate limit so a public deployment cannot drain credits.
+Live generation limits are per process, not a spending cap. Keep public demos in forced Demo Mode unless you have access controls and a provider-side budget. The browser keeps signed cookies for the latest 32 live video jobs for up to a day. Changing the signing format or rotating the key invalidates existing job cookies.
 
 ### Environment
 
@@ -98,6 +98,7 @@ More detail: [`cookbook/README.md`](cookbook/README.md). The studio also links t
 
 ```bash
 npm run lint
+npx next typegen
 npx tsc --noEmit
 npm run build
 ```

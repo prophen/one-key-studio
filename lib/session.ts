@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { getApiKey } from "@/lib/config";
 
 const SESSION_COOKIE = "oks_session";
@@ -37,6 +37,15 @@ export function sessionCookie(id: string): string {
   return `${SESSION_COOKIE}=${encodeURIComponent(id)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`;
 }
 
+function initialCookieName(jobId: string): string {
+  return "oks_initial_" + createHash("sha256").update(jobId).digest("base64url");
+}
+
+// Concurrent first submissions can overwrite the shared cookie before either poll.
+export function initialJobCookie(jobId: string, sessionId: string): string {
+  return `${initialCookieName(jobId)}=${encodeURIComponent(sessionId)}; Path=/api/pipeline/video; HttpOnly; SameSite=Lax; Max-Age=86400`;
+}
+
 export function createOwnershipToken(jobId: string, sessionId: string): string {
   return createHmac("sha256", signingKey())
     .update(`${jobId}:${sessionId}`)
@@ -49,9 +58,13 @@ export function ownsJob(
   token: string | null | undefined,
 ): boolean {
   const sessionId = readSessionId(request);
-  if (!sessionId || !token) return false;
-  const expected = createOwnershipToken(jobId, sessionId);
+  if (!sessionId || typeof token !== "string" || typeof jobId !== "string") return false;
   const left = Buffer.from(token);
-  const right = Buffer.from(expected);
-  return left.length === right.length && timingSafeEqual(left, right);
+  function matches(id: string) {
+    const right = Buffer.from(createOwnershipToken(jobId, id));
+    return left.length === right.length && timingSafeEqual(left, right);
+  }
+  if (matches(sessionId)) return true;
+  const initial = readCookie(request.headers.get("cookie"), initialCookieName(jobId));
+  return !!initial && /^oks_[A-Za-z0-9-]+$/.test(initial) && matches(initial);
 }

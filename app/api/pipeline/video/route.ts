@@ -13,6 +13,7 @@ import { enforceLiveRateLimit } from "@/lib/rate-limit";
 import {
   createOwnershipToken,
   createSessionId,
+  initialJobCookie,
   readSessionId,
   sessionCookie,
 } from "@/lib/session";
@@ -157,6 +158,7 @@ export async function POST(request: Request) {
   });
   if (!existingSession) {
     result.headers.append("Set-Cookie", sessionCookie(sessionId));
+    result.headers.append("Set-Cookie", initialJobCookie(payload.id, sessionId));
   }
   return result;
 }

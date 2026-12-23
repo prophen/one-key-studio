@@ -92,7 +92,9 @@ function toOption(model: CatalogModel): ModelOption | null {
       model.supported_aspect_ratios ??
       video?.supported_parameters?.aspect_ratio?.values ??
       undefined,
-    generateAudioToggle: Boolean(video?.supported_parameters?.generate_audio),
+    generateAudioToggle: video?.supported_parameters
+      ? Boolean(video.supported_parameters.generate_audio)
+      : undefined,
   };
 }
 
@@ -105,7 +107,9 @@ function preferCurated(
   const preferred = curated
     .map((item) => {
       const liveItem = byId.get(item.id);
-      return liveItem ? { ...item, ...liveItem, name: liveItem.name || item.name } : item;
+      if (!liveItem) return item;
+      const defined = Object.entries(liveItem).filter(([, value]) => value !== undefined);
+      return { ...item, ...Object.fromEntries(defined), name: liveItem.name || item.name };
     })
     .filter((item, index, arr) => arr.findIndex((x) => x.id === item.id) === index);
   const extras = live.filter((item) => !preferred.some((p) => p.id === item.id));

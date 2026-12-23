@@ -6,9 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
-  type Dispatch,
   type ReactNode,
-  type SetStateAction,
 } from "react";
 import { blobToWavBase64 } from "@/lib/browser-audio";
 import { PRESET_BRIEFS } from "@/lib/demo";
@@ -93,7 +91,7 @@ export default function StudioApp() {
   const [videoProgress, setVideoProgress] = useState<number | null>(null);
   const [busy, setBusy] = useState<StageId | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [recording, setRecording] = useState(false);
+  const [mic, setMic] = useState<"idle" | "requesting" | "recording" | "encoding">("idle");
   const [audioClip, setAudioClip] = useState<string | null>(null);
   const [telemetry, setTelemetry] = useState<Record<StageId, Telemetry | null>>({
     storyboard: null,
@@ -110,7 +108,7 @@ export default function StudioApp() {
   const [copied, setCopied] = useState<string | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
+  const mounted = useRef(false);
   const pollTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -143,7 +141,14 @@ export default function StudioApp() {
   }, []);
 
   useEffect(() => {
+    mounted.current = true;
     return () => {
+      mounted.current = false;
+      const recorder = mediaRecorderRef.current;
+      if (recorder) {
+        recorder.onstop = null;
+        recorder.stream.getTracks().forEach((track) => track.stop());
+      }
       if (pollTimerRef.current) window.clearTimeout(pollTimerRef.current);
     };
   }, []);
@@ -180,6 +185,8 @@ export default function StudioApp() {
     imageModel,
     videoModel,
     audioModel: selectedAudioModel,
+    audioOption: selectedAudioOption,
+    generateAudioToggle: selectedVideoOption?.generateAudioToggle,
     brief,
     visualPrompt: storyboard.visualPrompt,
     motionPrompt: storyboard.motionPrompt,
@@ -222,30 +229,47 @@ export default function StudioApp() {
 
   async function startRecording() {
     setError(null);
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const recorder = new MediaRecorder(stream);
-    chunksRef.current = [];
-    recorder.ondataavailable = (event) => {
-      if (event.data.size > 0) chunksRef.current.push(event.data);
-    };
-    recorder.onstop = async () => {
-      stream.getTracks().forEach((track) => track.stop());
-      const blob = new Blob(chunksRef.current, { type: recorder.mimeType });
-      try {
-        const wav = await blobToWavBase64(blob);
-        setAudioClip(wav);
-      } catch {
-        setError("Could not convert the recording to WAV. Try a text brief instead.");
+    setMic("requesting");
+    let stream: MediaStream | undefined;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mounted.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
       }
-    };
-    mediaRecorderRef.current = recorder;
-    recorder.start();
-    setRecording(true);
+      const recorder = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data.size) chunks.push(event.data);
+      };
+      recorder.onstop = async () => {
+        recorder.stream.getTracks().forEach((track) => track.stop());
+        mediaRecorderRef.current = null;
+        setMic("encoding");
+        try {
+          setAudioClip(await blobToWavBase64(new Blob(chunks, { type: recorder.mimeType })));
+        } catch {
+          setError("Could not convert the recording to WAV. Try a text brief instead.");
+        } finally {
+          setMic("idle");
+        }
+      };
+      recorder.start();
+      mediaRecorderRef.current = recorder;
+      setAudioClip(null);
+      setMic("recording");
+    } catch (err) {
+      stream?.getTracks().forEach((track) => track.stop());
+      setMic("idle");
+      setError(err instanceof DOMException && err.name === "NotAllowedError"
+        ? "Allow microphone access or use a text brief."
+        : "Microphone unavailable. Check your input device or use a text brief.");
+    }
   }
 
   function stopRecording() {
     mediaRecorderRef.current?.stop();
-    setRecording(false);
+    setMic("encoding");
   }
 
   async function runStoryboard() {
@@ -273,6 +297,12 @@ export default function StudioApp() {
     }
   }
 
+  function clearClipResults() {
+    setVideoProgress(null);
+    setAudioUrl(null);
+    setTelemetry((prev) => ({ ...prev, video: null, audio: null }));
+  }
+
   async function runImage() {
     setBusy("image");
     setError(null);
@@ -291,6 +321,8 @@ export default function StudioApp() {
       setImageUrl(data.imageUrl);
       setVideoUrl(null);
       setProviderVideoUrl(null);
+      setVideoStatus("idle");
+      clearClipResults();
       updateTelemetry("image", data.telemetry);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Image generation failed");
@@ -347,6 +379,7 @@ export default function StudioApp() {
     setVideoUrl(null);
     setProviderVideoUrl(null);
     setVideoStatus("pending");
+    clearClipResults();
     try {
       const response = await fetch("/api/pipeline/video", {
         method: "POST",
@@ -404,10 +437,14 @@ export default function StudioApp() {
     }
   }
 
-  async function copySnippet(stage: StageId) {
-    const tab = snippetTab[stage];
-    await navigator.clipboard.writeText(snippets[stage][tab]);
-    setCopied(stage);
+  async function copySnippet(stage: StageId, tab: "ts" | "curl") {
+    setSnippetTab((prev) => ({ ...prev, [stage]: tab }));
+    try {
+      await navigator.clipboard.writeText(snippets[stage][tab]);
+      setCopied(stage + tab);
+    } catch {
+      setCopied("failed" + stage);
+    }
     window.setTimeout(() => setCopied(null), 1200);
   }
 
@@ -416,14 +453,14 @@ export default function StudioApp() {
   return (
     <div className="min-h-screen bg-[#07090f] text-slate-100">
       <header className="sticky top-0 z-20 border-b border-white/10 bg-[#07090f]/90 backdrop-blur">
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-4 py-3">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-4 py-3">
           <div>
-            <p className="text-[11px] uppercase tracking-[0.28em] text-cyan-300/80">
+            <p className="hidden text-[11px] uppercase tracking-[0.28em] text-cyan-300/80 sm:block">
               OpenRouter multimodal cookbook
             </p>
             <h1 className="text-xl font-semibold tracking-tight">One-Key Studio</h1>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs sm:gap-3">
             <span
               className={`rounded-full px-3 py-1 text-xs font-medium ${
                 modeLabel === "Live Mode"
@@ -433,7 +470,7 @@ export default function StudioApp() {
             >
               {modeLabel}
             </span>
-            <label className="flex items-center gap-2 text-sm text-slate-300">
+            <label className={liveAvailable ? "flex items-center gap-2 text-slate-300" : "hidden"}>
               <input
                 type="checkbox"
                 checked={demoMode || !liveAvailable}
@@ -460,7 +497,7 @@ export default function StudioApp() {
       </header>
 
       <main className="mx-auto grid max-w-[1440px] gap-6 px-4 py-6 lg:grid-cols-[minmax(0,1fr)_380px]">
-        <section className="space-y-5">
+        <section className="min-w-0 space-y-5">
           {error ? (
             <div className="rounded-2xl border border-rose-400/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">
               {error}
@@ -497,7 +534,7 @@ export default function StudioApp() {
                 options={models?.storyboard ?? []}
                 onChange={setStoryboardModel}
               />
-              {recording ? (
+              {mic === "recording" ? (
                 <button
                   type="button"
                   onClick={stopRecording}
@@ -508,18 +545,22 @@ export default function StudioApp() {
               ) : (
                 <button
                   type="button"
-                  onClick={() => startRecording().catch(() => setError("Microphone permission is required to record."))}
+                  onClick={startRecording}
+                  disabled={mic !== "idle" || busy !== null}
                   className="rounded-full border border-white/15 px-4 py-2 text-sm"
                 >
-                  {audioClip ? "Re-record voice note" : "Record voice note"}
+                  {mic === "requesting" ? "Waiting for microphone…" : mic === "encoding"
+                    ? "Preparing WAV…" : audioClip ? "Re-record voice note" : "Record voice note"}
                 </button>
               )}
               {audioClip ? (
-                <span className="text-xs text-cyan-200">WAV clip ready</span>
+                <span className="text-xs text-cyan-200">
+                  WAV clip ready · <button type="button" className="underline" onClick={() => setAudioClip(null)}>Remove</button>
+                </span>
               ) : null}
               <button
                 type="button"
-                disabled={busy !== null}
+                disabled={busy !== null || mic !== "idle"}
                 onClick={runStoryboard}
                 className="ml-auto rounded-full bg-cyan-300 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50"
               >
@@ -670,7 +711,7 @@ export default function StudioApp() {
             </p>
             {videoUrl ? (
               <div className="mt-4 overflow-hidden rounded-2xl border border-white/10 bg-black/40">
-                <video src={videoUrl} controls className="w-full" />
+                <video src={videoUrl} playsInline controls className="w-full" />
                 <div className="flex justify-end p-3">
                   <a
                     href={videoUrl}
@@ -719,6 +760,7 @@ export default function StudioApp() {
                 disabled={
                   busy !== null ||
                   !storyboard.narrationScript ||
+                  (audioMode === "foley" && !videoUrl) ||
                   (audioMode === "foley" && !demoMode && !providerVideoUrl)
                 }
                 onClick={runAudio}
@@ -727,8 +769,11 @@ export default function StudioApp() {
                 {busy === "audio" ? "Scoring audio…" : "Generate audio"}
               </button>
             </div>
+            {audioMode === "foley" && !videoUrl ? (
+              <p className="mt-3 text-sm text-amber-200">Generate a clip before adding Foley.</p>
+            ) : null}
             {videoUrl ? (
-              <video src={videoUrl} controls className="mt-4 w-full rounded-2xl border border-white/10" />
+              <video src={videoUrl} playsInline controls className="mt-4 w-full rounded-2xl border border-white/10" />
             ) : null}
             {audioUrl ? (
               <div className="mt-4 rounded-2xl border border-white/10 bg-black/30 p-4">
@@ -754,7 +799,6 @@ export default function StudioApp() {
             telemetry={telemetry}
             snippets={snippets}
             snippetTab={snippetTab}
-            setSnippetTab={setSnippetTab}
             copied={copied}
             onCopy={copySnippet}
             models={{ storyboardModel, imageModel, videoModel, audioModel: selectedAudioModel }}
@@ -774,7 +818,6 @@ export default function StudioApp() {
               telemetry={telemetry}
               snippets={snippets}
               snippetTab={snippetTab}
-              setSnippetTab={setSnippetTab}
               copied={copied}
               onCopy={copySnippet}
               models={{ storyboardModel, imageModel, videoModel, audioModel: selectedAudioModel }}
@@ -809,12 +852,12 @@ function ModelSelect(props: {
   onChange: (value: string) => void;
 }) {
   return (
-    <label className="text-sm text-slate-300">
+    <label className="flex min-w-0 flex-col gap-1 text-sm text-slate-300 sm:flex-row sm:items-center">
       {props.label}
       <select
         value={props.value}
         onChange={(event) => props.onChange(event.target.value)}
-        className="ml-2 max-w-[240px] rounded-lg border border-white/10 bg-black/40 px-2 py-1"
+        className="min-w-0 max-w-full rounded-lg border border-white/10 bg-black/40 px-2 py-1 sm:max-w-[240px]"
       >
         {props.options.map((option) => (
           <option key={option.id} value={option.id}>
@@ -864,9 +907,8 @@ function Inspector(props: {
   telemetry: Record<StageId, Telemetry | null>;
   snippets: Record<StageId, { ts: string; curl: string }>;
   snippetTab: Record<StageId, "ts" | "curl">;
-  setSnippetTab: Dispatch<SetStateAction<Record<StageId, "ts" | "curl">>>;
   copied: string | null;
-  onCopy: (stage: StageId) => void;
+  onCopy: (stage: StageId, tab: "ts" | "curl") => void;
   models: {
     storyboardModel: string;
     imageModel: string;
@@ -882,7 +924,7 @@ function Inspector(props: {
   };
 
   return (
-    <div className="sticky top-20 space-y-3 rounded-3xl border border-white/10 bg-[#0b1020] p-4">
+    <div className="space-y-3 rounded-3xl border border-white/10 bg-[#0b1020] p-4 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:overflow-auto">
       <div>
         <p className="text-xs uppercase tracking-[0.24em] text-cyan-300/80">Live pipeline inspector</p>
         <h2 className="text-lg font-semibold">Every call, one key</h2>
@@ -902,7 +944,8 @@ function Inspector(props: {
             </div>
             <dl className="mt-2 space-y-1 text-xs text-slate-300">
               <Row label="Endpoint" value={item?.endpoint ?? STAGE_META[stage].endpoint} />
-              <Row label="Model" value={item?.model ?? modelFor[stage]} />
+              <Row label="Model" value={modelFor[stage]} />
+              {item && item.model !== modelFor[stage] ? <Row label="Last run" value={item.model} /> : null}
               <Row label="Provider" value={item?.provider ?? "—"} />
               <Row label="Generation" value={item?.generationId ?? "—"} />
               <Row label="Latency" value={item ? `${item.latencyMs} ms` : "—"} />
@@ -915,32 +958,22 @@ function Inspector(props: {
                 }
               />
             </dl>
-            <div className="mt-3 flex items-center gap-2">
+            <div className="mt-3 flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() =>
-                  props.setSnippetTab((prev) => ({ ...prev, [stage]: "ts" }))
-                }
+                onClick={() => props.onCopy(stage, "ts")}
                 className={`rounded-full px-2 py-1 text-[11px] ${tab === "ts" ? "bg-white/10" : "text-slate-400"}`}
               >
-                Copy TypeScript
+                {props.copied === stage + "ts" ? "Copied TypeScript" : "Copy TypeScript"}
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  props.setSnippetTab((prev) => ({ ...prev, [stage]: "curl" }))
-                }
+                onClick={() => props.onCopy(stage, "curl")}
                 className={`rounded-full px-2 py-1 text-[11px] ${tab === "curl" ? "bg-white/10" : "text-slate-400"}`}
               >
-                Copy curl
+                {props.copied === stage + "curl" ? "Copied curl" : "Copy curl"}
               </button>
-              <button
-                type="button"
-                onClick={() => props.onCopy(stage)}
-                className="ml-auto text-[11px] text-cyan-200"
-              >
-                {props.copied === stage ? "Copied" : "Copy"}
-              </button>
+              {props.copied === "failed" + stage ? <span role="alert">Select and copy the code below.</span> : null}
             </div>
             <pre className="mt-2 max-h-40 overflow-auto rounded-xl bg-black/40 p-2 text-[10px] leading-4 text-slate-300">
               {props.snippets[stage][tab]}
@@ -956,7 +989,7 @@ function Row({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-3">
       <dt className="text-slate-500">{label}</dt>
-      <dd className="truncate text-right font-mono text-[11px]">{value}</dd>
+      <dd className="text-right font-mono text-[11px] [overflow-wrap:anywhere]">{value}</dd>
     </div>
   );
 }

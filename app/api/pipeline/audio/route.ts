@@ -1,3 +1,4 @@
+import { pickFormat } from "@/lib/audio-format";
 import { ENDPOINTS, shouldUseDemo } from "@/lib/config";
 import { DEFAULT_VOICES } from "@/lib/curated-models";
 import { demoNarrationUrl, simulateLatency } from "@/lib/demo";
@@ -32,14 +33,6 @@ function isPublicHttpUrl(url: string): boolean {
   } catch {
     return false;
   }
-}
-
-function pickFormat(formats: string[] | undefined): string {
-  if (!formats?.length) return "mp3";
-  if (formats.includes("mp3")) return "mp3";
-  if (formats.includes("wav")) return "wav";
-  if (formats.includes("pcm")) return "pcm";
-  return formats[0] ?? "mp3";
 }
 
 export async function POST(request: Request) {

@@ -1,4 +1,7 @@
 import Link from "next/link";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import CopyScript from "./CopyScript";
 
 const SCRIPTS = [
   {
@@ -23,10 +26,14 @@ const SCRIPTS = [
   },
 ];
 
-export default function CookbookPage() {
+export default async function CookbookPage() {
+  const scripts = await Promise.all(SCRIPTS.map(async (script) => ({
+    ...script,
+    source: await readFile(join(process.cwd(), "cookbook", script.file), "utf8"),
+  })));
   return (
     <div className="min-h-screen bg-[#07090f] px-4 py-10 text-slate-100">
-      <div className="mx-auto max-w-3xl">
+      <div className="mx-auto max-w-3xl [overflow-wrap:anywhere]">
         <Link href="/" className="text-sm text-cyan-300">
           ← Back to studio
         </Link>
@@ -37,7 +44,7 @@ export default function CookbookPage() {
           <code>npx tsx cookbook/01-audio-to-storyboard.ts</code>.
         </p>
         <ul className="mt-8 space-y-4">
-          {SCRIPTS.map((script) => (
+          {scripts.map((script) => (
             <li
               key={script.file}
               className="rounded-2xl border border-white/10 bg-white/[0.03] p-4"
@@ -45,6 +52,7 @@ export default function CookbookPage() {
               <p className="font-medium">{script.title}</p>
               <p className="mt-1 text-sm text-slate-400">{script.detail}</p>
               <code className="mt-2 block text-xs text-cyan-200">cookbook/{script.file}</code>
+              <CopyScript source={script.source} />
             </li>
           ))}
         </ul>

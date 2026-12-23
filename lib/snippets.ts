@@ -1,10 +1,13 @@
-import type { AspectRatio, AudioMode } from "@/lib/types";
+import type { AspectRatio, AudioMode, ModelOption } from "@/lib/types";
+import { pickFormat } from "@/lib/audio-format";
 
 export type SnippetParams = {
   storyboardModel: string;
   imageModel: string;
   videoModel: string;
   audioModel: string;
+  audioOption?: ModelOption;
+  generateAudioToggle?: boolean;
   brief: string;
   visualPrompt: string;
   motionPrompt: string;
@@ -26,7 +29,7 @@ export function storyboardTypescript(params: SnippetParams): string {
   const content = params.hasAudioClip
     ? `[
       { type: "text", text: "Listen to the voice note and turn it into a storyboard JSON object." },
-      { type: "input_audio", input_audio: { data: AUDIO_BASE64, format: "wav" } },
+      { type: "input_audio", input_audio: { data: process.env.AUDIO_BASE64, format: "wav" } },
     ]`
     : `[{ type: "text", text: ${JSON.stringify(`Turn this brief into a storyboard JSON object:\\n${params.brief || "A cinematic short scene."}`)} }]`;
 
@@ -77,10 +80,14 @@ export function storyboardCurl(params: SnippetParams): string {
     ],
   };
 
+  const quoted = json(body).replace(/'/g, `'\\''`);
+  const data = params.hasAudioClip
+    ? quoted.replace("$AUDIO_BASE64", () => `'"$AUDIO_BASE64"'`)
+    : quoted;
   return `curl https://openrouter.ai/api/v1/chat/completions \\
   -H "Authorization: Bearer $OPENROUTER_API_KEY" \\
   -H "Content-Type: application/json" \\
-  -d '${json(body).replace(/'/g, `'\\''`)}'`;
+  -d '${data}'`;
 }
 
 export function imageTypescript(params: SnippetParams): string {
@@ -124,7 +131,7 @@ export function videoTypescript(params: SnippetParams): string {
   body: JSON.stringify({
     model: ${JSON.stringify(params.videoModel)},
     prompt: ${JSON.stringify(params.motionPrompt || "Slow cinematic camera move")},
-    duration: ${params.duration},
+    duration: ${params.duration},${params.generateAudioToggle ? "\n    generate_audio: false," : ""}
     resolution: ${JSON.stringify(params.resolution)},
     aspect_ratio: ${JSON.stringify(params.aspectRatio)},
     frame_images: [
@@ -155,6 +162,7 @@ export function videoCurl(params: SnippetParams): string {
     model: params.videoModel,
     prompt: params.motionPrompt || "Slow cinematic camera move",
     duration: params.duration,
+    generate_audio: params.generateAudioToggle ? false : undefined,
     resolution: params.resolution,
     aspect_ratio: params.aspectRatio,
     frame_images: [
@@ -174,30 +182,31 @@ export function videoCurl(params: SnippetParams): string {
 # curl "$POLLING_URL" -H "Authorization: Bearer $OPENROUTER_API_KEY"`;
 }
 
-export function audioTypescript(params: SnippetParams): string {
+function speechBody(params: SnippetParams) {
   const foley = params.audioMode === "foley";
+  const option = params.audioOption;
+  return {
+    model: params.audioModel,
+    input: (foley && params.motionPrompt) || params.narrationScript || "A short cinematic narration.",
+    response_format: pickFormat(option?.responseFormats),
+    voice: foley || option?.omitVoice ? undefined : option?.defaultVoice,
+    input_references: foley
+      ? [{ type: "video_url", video_url: { url: params.videoUrl || "https://example.com/clip.mp4" } }]
+      : undefined,
+  };
+}
+
+export function audioTypescript(params: SnippetParams): string {
   return `const response = await fetch("https://openrouter.ai/api/v1/audio/speech", {
   method: "POST",
   headers: {
     Authorization: \`Bearer \${process.env.OPENROUTER_API_KEY}\`,
     "Content-Type": "application/json",
   },
-  body: JSON.stringify({
-    model: ${JSON.stringify(params.audioModel)},
-    input: ${JSON.stringify(params.narrationScript || "A short cinematic narration.")},
-    response_format: "mp3",
-    output_delivery: "url",${
-      foley
-        ? `
-    input_references: [
-      { type: "video_url", video_url: { url: ${JSON.stringify(params.videoUrl || "https://example.com/clip.mp4")} } },
-    ],`
-        : ""
-    }
-  }),
+  body: JSON.stringify(${json({ ...speechBody(params), output_delivery: "url" })}),
 });
-const contentType = response.headers.get("content-type") || "";
-if (contentType.includes("application/json")) {
+if (!response.ok) throw new Error(await response.text());
+if (response.headers.get("content-type")?.includes("application/json")) {
   const data = await response.json();
   console.log(data.url);
 } else {
@@ -207,23 +216,10 @@ if (contentType.includes("application/json")) {
 }
 
 export function audioCurl(params: SnippetParams): string {
-  const body: Record<string, unknown> = {
-    model: params.audioModel,
-    input: params.narrationScript || "A short cinematic narration.",
-    response_format: "mp3",
-    output_delivery: "url",
-  };
-  if (params.audioMode === "foley") {
-    body.input_references = [
-      {
-        type: "video_url",
-        video_url: { url: params.videoUrl || "https://example.com/clip.mp4" },
-      },
-    ];
-  }
-  return `curl https://openrouter.ai/api/v1/audio/speech \\
+  const body = { ...speechBody(params), output_delivery: "stream" };
+  return `curl --fail https://openrouter.ai/api/v1/audio/speech \\
   -H "Authorization: Bearer $OPENROUTER_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '${json(body).replace(/'/g, `'\\''`)}' \\
-  --output narration.mp3`;
+  --output narration.${body.response_format}`;
 }

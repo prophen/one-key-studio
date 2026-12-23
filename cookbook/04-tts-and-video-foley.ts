@@ -24,10 +24,15 @@ const input =
     ? "Soft greenhouse ambience, glass ticks, and distant moth wings."
     : "After midnight, the greenhouse keeps its own library. A firefly librarian shelves the day's seeds.");
 
+const format = process.env.RESPONSE_FORMAT || (model.includes("gemini") ? "wav" : "mp3");
+if (!["mp3", "pcm", "wav", "opus", "flac"].includes(format)) {
+  throw new Error("Unsupported RESPONSE_FORMAT");
+}
+const output = `cookbook/out/speech.${format}`;
 const body: Record<string, unknown> = {
   model,
   input,
-  response_format: process.env.RESPONSE_FORMAT || (model.includes("gemini") ? "wav" : "mp3"),
+  response_format: format,
   output_delivery: "url",
 };
 
@@ -60,10 +65,11 @@ if (contentType.includes("application/json")) {
   const payload = (await response.json()) as { url?: string; expires_at?: number };
   if (!payload.url) throw new Error("Speech API returned JSON without a url");
   const audio = await fetch(payload.url);
-  await writeFile("cookbook/out/speech.mp3", Buffer.from(await audio.arrayBuffer()));
+  if (!audio.ok) throw new Error(`Audio download failed (${audio.status})`);
+  await writeFile(output, Buffer.from(await audio.arrayBuffer()));
   console.log("Signed audio URL:", payload.url, "expires_at", payload.expires_at ?? null);
 } else {
-  await writeFile("cookbook/out/speech.mp3", Buffer.from(await response.arrayBuffer()));
+  await writeFile(output, Buffer.from(await response.arrayBuffer()));
 }
 
 console.log(
@@ -75,7 +81,7 @@ console.log(
       provider: response.headers.get("X-Provider-Name"),
       generationId: response.headers.get("X-Generation-Id"),
       latencyMs: Date.now() - started,
-      output: "cookbook/out/speech.mp3",
+      output,
     },
     null,
     2,

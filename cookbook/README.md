@@ -14,7 +14,8 @@ Run a script with `tsx`:
 ```bash
 npx tsx cookbook/01-audio-to-storyboard.ts
 npx tsx cookbook/02-generate-keyframe.ts
-npx tsx cookbook/03-image-to-video.ts
+# Use the signed image URL printed by stage 2 (or a public image).
+FIRST_FRAME_URL="https://example.com/keyframe.png" npx tsx cookbook/03-image-to-video.ts
 npx tsx cookbook/04-tts-and-video-foley.ts
 ```
 
@@ -37,7 +38,7 @@ Outputs land in `cookbook/out/` when a script writes media.
 - Narration: `hexgrad/kokoro-82m`
 - Foley: `bytedance-seed/seed-audio-1-5`
 
-Video and Foley calls spend credits. Keep clips short while you iterate.
+Every script calls the live API and can spend credits. Keep clips short. Treat signed URLs as secrets; use a public video URL for Foley, not a local file or an authenticated download.
 
 ## Optional inputs
 

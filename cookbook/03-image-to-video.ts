@@ -123,6 +123,7 @@ await mkdir("cookbook/out", { recursive: true });
 
 if (completed.urls?.[0]) {
   const video = await fetch(completed.urls[0]);
+  if (!video.ok) throw new Error(`Video download failed (${video.status})`);
   await writeFile("cookbook/out/clip.mp4", Buffer.from(await video.arrayBuffer()));
 } else if (completed.unsigned_urls?.[0]) {
   const contentUrl = assertOpenRouterVideoUrl(completed.unsigned_urls[0]);
@@ -130,6 +131,7 @@ if (completed.urls?.[0]) {
     headers: { Authorization: `Bearer ${apiKey}` },
     redirect: "error",
   });
+  if (!video.ok) throw new Error(`Video download failed (${video.status})`);
   await writeFile("cookbook/out/clip.mp4", Buffer.from(await video.arrayBuffer()));
 } else {
   throw new Error("Completed job had no urls or unsigned_urls");
