@@ -63,3 +63,29 @@ export function enforceLiveRateLimit(request: Request): Response | null {
   globalBucket.count += 1;
   return null;
 }
+
+// Bound parsing work separately from the quota for verified live jobs.
+const exportAttempts = new Map<string, Bucket>();
+export function limitExportAttempts(request: Request): Response | null {
+  const ip = clientIp(request);
+  const now = Date.now();
+  const bucket = exportAttempts.get(ip);
+  if (bucket && bucket.resetAt > now) {
+    if (bucket.count >= 20) {
+      return Response.json({ error: "Too many export attempts. Try again shortly." }, {
+        status: 429,
+        headers: { "Retry-After": String(Math.ceil((bucket.resetAt - now) / 1000)) },
+      });
+    }
+    bucket.count++;
+    return null;
+  }
+
+  exportAttempts.delete(ip);
+  if (exportAttempts.size >= 4096) {
+    const oldest = exportAttempts.keys().next().value;
+    if (oldest) exportAttempts.delete(oldest);
+  }
+  exportAttempts.set(ip, { count: 1, resetAt: now + 60000 });
+  return null;
+}
