@@ -53,13 +53,12 @@ export async function POST(request: Request) {
   const key = getApiKey(request);
   if (!key) return jsonError("Connect OpenRouter first.", 401);
   try {
-    const sources = await parseExport(key, async () => {
-      const input = new Response(request.body);
-      const body = await bounded(input, 2 * maxVoice, AbortSignal.timeout(10000));
-      return JSON.parse(body.toString()) as Sources;
-    });
-    if (sources instanceof Response) return sources;
-    const { job, narration } = sources;
+    // Confirm the clip before allocating a narration buffer, even for a new bearer key.
+    const job = {
+      id: request.headers.get("X-Clip-Id") ?? "",
+      ownershipToken: request.headers.get("X-Clip-Token"),
+      polling_url: request.headers.get("X-Clip-Poll") ?? "",
+    };
     if (!ownsJob(request, job.id, job.ownershipToken)) return jsonError("Unknown clip.", 403);
     const poll = assertOpenRouterHttpsUrl(job.polling_url, "/api/v1/videos/");
     if (!/^[a-zA-Z0-9_-]+$/.test(job.id) || poll.pathname !== new URL(ENDPOINTS.videos).pathname + "/" + job.id) return jsonError("Invalid job.");
@@ -69,6 +68,13 @@ export async function POST(request: Request) {
     if (!response.ok) return jsonError("Could not retrieve your clip.", 502);
     const result = await response.json();
     if (result.id !== job.id || result.status !== "completed") return jsonError("Clip is not ready.");
+    const sources = await parseExport(key, async () => {
+      const input = new Response(request.body);
+      const body = await bounded(input, 2 * maxVoice, AbortSignal.timeout(10000));
+      return JSON.parse(body.toString()) as Pick<Sources, "narration">;
+    });
+    if (sources instanceof Response) return sources;
+    const { narration } = sources;
     // Charge the shared export budget only after the provider confirms the job.
     const limited = enforceLiveRateLimit(request);
     if (limited) return limited;

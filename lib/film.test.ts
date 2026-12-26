@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { finishFilm, generateFilm, recipe, waitForShot } from "./film";
+import { createOwnershipToken } from "./session";
 import { ENDPOINTS } from "./config";
 import { POST as storyboard } from "@/app/api/pipeline/storyboard/route";
 import { POST as audio } from "@/app/api/pipeline/audio/route";
@@ -75,4 +76,24 @@ test("no sign-in, demo fallback, long narration or failed call can trigger anoth
   mock.mock.mockImplementation(async () => new Response(null, { status: 502 }));
   await assert.rejects(generateFilm("idea", visitor, events), /confirm/);
   assert.equal(mock.mock.callCount(), 3);
+});
+
+test("unverified visitor keys never reach export body parsing", async t => {
+  const poll = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 401 }));
+  for (const key of ["sk-or-offline-a", "sk-or-offline-b"]) {
+    const request = new Request("https://studio.example/api/pipeline/finish", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + key,
+        cookie: "oks_session=oks_test",
+        "X-Clip-Id": "fixture",
+        "X-Clip-Token": createOwnershipToken("fixture", "oks_test", key),
+        "X-Clip-Poll": ENDPOINTS.videos + "/fixture",
+      },
+      body: "invalid",
+    });
+    assert.equal((await finish(request)).status, 502);
+    assert.equal(request.bodyUsed, false);
+  }
+  assert.equal(poll.mock.callCount(), 2);
 });

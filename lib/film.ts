@@ -83,7 +83,11 @@ export async function waitForShot({ job }: Sources, headers: Headers, events: Pi
 }
 
 export async function finishFilm(sources: Sources, headers: Headers) {
-  const response = await post("finish", headers, sources);
+  const exportHeaders = new Headers(headers);
+  exportHeaders.set("X-Clip-Id", sources.job.id);
+  exportHeaders.set("X-Clip-Token", sources.job.ownershipToken);
+  exportHeaders.set("X-Clip-Poll", sources.job.polling_url);
+  const response = await post("finish", exportHeaders, { narration: sources.narration });
   if (!response.headers.get("content-type")?.startsWith("video/mp4")) throw new Error("No MP4 received.");
   return URL.createObjectURL(await response.blob());
 }
