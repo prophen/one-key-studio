@@ -3,10 +3,6 @@ import { getApiKey } from "@/lib/config";
 
 const SESSION_COOKIE = "oks_session";
 
-function signingKey(): string {
-  return getApiKey() || "one-key-studio-session";
-}
-
 function readCookie(header: string | null, name: string): string | null {
   if (!header) return null;
   for (const part of header.split(";")) {
@@ -60,8 +56,8 @@ export function initialJobCookie(jobId: string, sessionId: string, secure = fals
   return `${initialCookieName(jobId)}=${encodeURIComponent(sessionId)}; Path=/api/pipeline/video; ${cookieSuffix(secure)}`;
 }
 
-export function createOwnershipToken(jobId: string, sessionId: string): string {
-  return createHmac("sha256", signingKey())
+export function createOwnershipToken(jobId: string, sessionId: string, apiKey: string): string {
+  return createHmac("sha256", apiKey)
     .update(`${jobId}:${sessionId}`)
     .digest("hex");
 }
@@ -73,11 +69,13 @@ export function ownsJob(
 ): boolean {
   const sessionId = readSessionId(request);
   if (!sessionId || typeof token !== "string" || typeof jobId !== "string") return false;
+  const apiKey = getApiKey(request);
+  if (!apiKey) return false;
   const left = Buffer.from(token);
-  function matches(id: string) {
-    const right = Buffer.from(createOwnershipToken(jobId, id));
+  const matches = (id: string) => {
+    const right = Buffer.from(createOwnershipToken(jobId, id, apiKey));
     return left.length === right.length && timingSafeEqual(left, right);
-  }
+  };
   if (matches(sessionId)) return true;
   const initial = readCookie(request.headers.get("cookie"), initialCookieName(jobId));
   return !!initial && /^oks_[A-Za-z0-9-]+$/.test(initial) && matches(initial);

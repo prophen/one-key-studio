@@ -1,12 +1,12 @@
-import { getApiKey, isForcedDemoMode } from "@/lib/config";
+import { isForcedDemoMode } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const liveAvailable = Boolean(getApiKey()) && !isForcedDemoMode();
+  const liveAvailable = !isForcedDemoMode();
   return Response.json({
     liveAvailable,
-    demoDefault: !liveAvailable,
+    demoDefault: true,
     forcedDemo: isForcedDemoMode(),
   });
 }

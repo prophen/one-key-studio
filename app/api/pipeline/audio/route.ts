@@ -1,5 +1,5 @@
 import { pickFormat } from "@/lib/audio-format";
-import { ENDPOINTS, shouldUseDemo } from "@/lib/config";
+import { ENDPOINTS, getApiKey, shouldUseDemo } from "@/lib/config";
 import { DEFAULT_VOICES } from "@/lib/curated-models";
 import { demoNarrationUrl, simulateLatency } from "@/lib/demo";
 import { findModel } from "@/lib/models";
@@ -22,6 +22,7 @@ type Body = {
   input?: string;
   videoUrl?: string;
   voice?: string;
+  inline?: boolean;
 };
 
 function isPublicHttpUrl(url: string): boolean {
@@ -75,6 +76,9 @@ export async function POST(request: Request) {
     }
   }
 
+  const apiKey = getApiKey(request);
+  if (!apiKey) return jsonError("Provide your OpenRouter key for Live Mode.", 401);
+
   const limited = enforceLiveRateLimit(request);
   if (limited) return limited;
 
@@ -83,7 +87,7 @@ export async function POST(request: Request) {
     model,
     input,
     response_format: pickFormat(catalogModel?.responseFormats),
-    output_delivery: "url",
+    output_delivery: body.inline ? undefined : "url",
   };
 
   if (mode === "foley" && body.videoUrl) {
@@ -99,13 +103,13 @@ export async function POST(request: Request) {
   }
 
   const startedAt = Date.now();
-  const response = await openRouterFetch(ENDPOINTS.speech, {
+  const response = await openRouterFetch(apiKey, ENDPOINTS.speech, {
     method: "POST",
     body: JSON.stringify(payload),
   });
 
   if (!response.ok) {
-    return jsonError(await readErrorMessage(response), response.status);
+    return jsonError(await readErrorMessage(response, mode === "foley" ? "Foley" : "Narration"), response.status);
   }
 
   const contentType = response.headers.get("Content-Type") || "";
