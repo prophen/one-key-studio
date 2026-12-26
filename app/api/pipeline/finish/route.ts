@@ -2,7 +2,7 @@ import { assemble } from "@/lib/assemble";
 import { ENDPOINTS, getApiKey, OPENROUTER_HOSTS } from "@/lib/config";
 import type { Sources } from "@/lib/film";
 import { jsonError } from "@/lib/parse";
-import { enforceLiveRateLimit, limitExportAttempts } from "@/lib/rate-limit";
+import { enforceLiveRateLimit, parseExport } from "@/lib/rate-limit";
 import { ownsJob } from "@/lib/session";
 import { assertOpenRouterHttpsUrl } from "@/lib/ssrf";
 
@@ -12,17 +12,19 @@ export const maxDuration = 60;
 const maxVoice = 1024 * 1024;
 const maxClip = 32 * maxVoice;
 
-async function bounded(response: Response, limit: number) {
+async function bounded(response: Response, limit: number, signal?: AbortSignal) {
   if (!response.ok || !response.body) throw new Error("Media unavailable");
   const reader = response.body.getReader();
+  signal?.addEventListener("abort", () => void reader.cancel().catch(() => {}), { once: true });
   const chunks = [];
   let size = 0;
   while (true) {
     const { done, value } = await reader.read();
+    signal?.throwIfAborted();
     if (done) return Buffer.concat(chunks);
     size += value.byteLength;
     if (size > limit) {
-      await reader.cancel();
+      void reader.cancel().catch(() => {});
       throw new Error("Media too large");
     }
     chunks.push(value);
@@ -50,11 +52,14 @@ async function media(raw: string, limit: number, key?: string) {
 export async function POST(request: Request) {
   const key = getApiKey(request);
   if (!key) return jsonError("Connect OpenRouter first.", 401);
-  const throttled = limitExportAttempts(request);
-  if (throttled) return throttled;
   try {
-    const body = await bounded(new Response(request.body), 2 * maxVoice);
-    const { job, narration }: Sources = JSON.parse(body.toString());
+    const sources = await parseExport(key, async () => {
+      const input = new Response(request.body);
+      const body = await bounded(input, 2 * maxVoice, AbortSignal.timeout(10000));
+      return JSON.parse(body.toString()) as Sources;
+    });
+    if (sources instanceof Response) return sources;
+    const { job, narration } = sources;
     if (!ownsJob(request, job.id, job.ownershipToken)) return jsonError("Unknown clip.", 403);
     const poll = assertOpenRouterHttpsUrl(job.polling_url, "/api/v1/videos/");
     if (!/^[a-zA-Z0-9_-]+$/.test(job.id) || poll.pathname !== new URL(ENDPOINTS.videos).pathname + "/" + job.id) return jsonError("Invalid job.");

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 type Bucket = {
   count: number;
   resetAt: number;
@@ -66,10 +68,10 @@ export function enforceLiveRateLimit(request: Request): Response | null {
 
 // Bound parsing work separately from the quota for verified live jobs.
 const exportAttempts = new Map<string, Bucket>();
-export function limitExportAttempts(request: Request): Response | null {
-  const ip = clientIp(request);
+export function limitExportAttempts(visitorKey: string): Response | null {
+  const visitor = createHash("sha256").update(visitorKey).digest("hex");
   const now = Date.now();
-  const bucket = exportAttempts.get(ip);
+  const bucket = exportAttempts.get(visitor);
   if (bucket && bucket.resetAt > now) {
     if (bucket.count >= 20) {
       return Response.json({ error: "Too many export attempts. Try again shortly." }, {
@@ -81,11 +83,30 @@ export function limitExportAttempts(request: Request): Response | null {
     return null;
   }
 
-  exportAttempts.delete(ip);
+  exportAttempts.delete(visitor);
   if (exportAttempts.size >= 4096) {
     const oldest = exportAttempts.keys().next().value;
     if (oldest) exportAttempts.delete(oldest);
   }
-  exportAttempts.set(ip, { count: 1, resetAt: now + 60000 });
+  exportAttempts.set(visitor, { count: 1, resetAt: now + 60000 });
   return null;
+}
+
+// Keys are visitor supplied. Cap simultaneous buffers even if keys rotate.
+let activeParsers = 0;
+export async function parseExport<T>(visitorKey: string, parse: () => Promise<T>): Promise<T | Response> {
+  const throttled = limitExportAttempts(visitorKey);
+  if (throttled) return throttled;
+  if (activeParsers >= 8) {
+    return Response.json({ error: "Exports are busy. Try again shortly." }, {
+      status: 503,
+      headers: { "Retry-After": "2" },
+    });
+  }
+  activeParsers++;
+  try {
+    return await parse();
+  } finally {
+    activeParsers--;
+  }
 }
