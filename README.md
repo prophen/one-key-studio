@@ -1,13 +1,8 @@
 # One-Key Studio
 
-One-Key Studio is a developer-focused multimodal demo and runnable cookbook. A single `OPENROUTER_API_KEY` drives a four-stage creative pipeline with live provider and model swapping:
+New film turns an editable idea into a four-second narrated MP4. Paper fox, Night train and Pocket garden fill the idea field. Confirm before replacing a draft. The Make film button starts generation using the visitor’s OpenRouter credits after sign-in.
 
-1. Voice note or text brief → storyboard (`POST /api/v1/chat/completions`)
-2. Keyframe art (`POST /api/v1/images`)
-3. Image-to-video (`POST /api/v1/videos`)
-4. Narration or synced Foley (`POST /api/v1/audio/speech`)
-
-The studio is a Next.js App Router app. Demo Mode runs the full flow with zero credits when no key is set, or when you toggle Demo Mode in the top bar.
+Open Sea of Stars to explore a saved sample and inspect its model calls. The cookbook has standalone examples for each stage.
 
 ## Architecture
 
@@ -39,32 +34,21 @@ Live video jobs return a `polling_url`. The poll route accepts only `https` URLs
 
 ## Quickstart
 
+Linux x64 uses bundled FFmpeg and FFprobe. On other platforms install both tools on PATH before starting Studio (on macOS, run `brew install ffmpeg`). Development and production builds check the tools before generation.
+
 ```bash
 npm install
 cp .env.example .env.local
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). Without a key, the app stays in Demo Mode.
-
-### Demo Mode vs Live Mode
-
-| Mode | When | What happens |
-| --- | --- | --- |
-| Demo Mode | `OPENROUTER_API_KEY` unset, `OPENROUTER_DEMO_MODE=true`, or the UI toggle | Simulated latency, SVG keyframes, sample clip, WAV narration, telemetry marked **Demo Data** |
-| Live Mode | Key present and Demo Mode off | Real OpenRouter calls, provider headers, usage, and signed media URLs |
-
-Live generation limits are per process, not a spending cap. Keep public demos in forced Demo Mode unless you have access controls and a provider-side budget. The browser keeps signed cookies for the latest 32 live video jobs for up to a day. Changing the signing format or rotating the key invalidates existing job cookies.
+Open [http://localhost:3000](http://localhost:3000). Try the sample for free or connect OpenRouter to generate a new film. The displayed estimate uses sample rates. Visitors can set a spending limit at OpenRouter.
 
 ### Environment
 
-See `.env.example`:
-
-- `OPENROUTER_API_KEY` — server-side OpenRouter key
-- `NEXT_PUBLIC_SITE_URL` — sent as `HTTP-Referer`
-- `OPENROUTER_DEMO_MODE` — force Demo Mode even if a key is present
-
-Never commit real keys.
+- `OPENROUTER_API_KEY` is for the standalone cookbook scripts. Studio routes use the visitor’s bearer token.
+- `NEXT_PUBLIC_SITE_URL` supplies the HTTP referer.
+- `OPENROUTER_DEMO_MODE=true` disables live calls.
 
 ## Cookbook
 

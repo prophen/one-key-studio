@@ -1,7 +1,16 @@
+import { shareMetadata } from "@/lib/metadata";
 import Link from "next/link";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import CopyScript from "./CopyScript";
+
+export const metadata = shareMetadata(
+  "/cookbook",
+  "Studio Cookbook | One-Key Studio",
+  "Four TypeScript examples show how to write a storyboard, draw a keyframe, animate a clip and add sound with OpenRouter.",
+  "cookbook",
+  "Studio Cookbook: a whale swims through a moonlit sky.",
+);
 
 const SCRIPTS = [
   {

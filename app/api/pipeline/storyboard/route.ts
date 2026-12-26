@@ -1,4 +1,4 @@
-import { ENDPOINTS, shouldUseDemo } from "@/lib/config";
+import { ENDPOINTS, getApiKey, shouldUseDemo } from "@/lib/config";
 import { simulateLatency, storyboardFromBrief } from "@/lib/demo";
 import {
   demoTelemetry,
@@ -16,6 +16,7 @@ type Body = {
   demoMode?: boolean;
   model?: string;
   brief?: string;
+  shortFilm?: boolean;
   audioBase64?: string;
   audioFormat?: string;
 };
@@ -54,6 +55,9 @@ export async function POST(request: Request) {
     });
   }
 
+  const apiKey = getApiKey(request);
+  if (!apiKey) return jsonError("Provide your OpenRouter key for Live Mode.", 401);
+
   const limited = enforceLiveRateLimit(request);
   if (limited) return limited;
 
@@ -77,21 +81,21 @@ export async function POST(request: Request) {
   }
 
   const startedAt = Date.now();
-  const response = await openRouterFetch(ENDPOINTS.chat, {
+  const response = await openRouterFetch(apiKey, ENDPOINTS.chat, {
     method: "POST",
     body: JSON.stringify({
       model,
       temperature: 0.7,
       response_format: { type: "json_object" },
       messages: [
-        { role: "system", content: SYSTEM_PROMPT },
+        { role: "system", content: body.shortFilm ? SYSTEM_PROMPT + " For this four-second shot use exactly one original line of five to seven short words, spoken once. No speaker label, directions, repeated phrases or on-screen text. Describe a single continuous action." : SYSTEM_PROMPT },
         { role: "user", content: userContent },
       ],
     }),
   });
 
   if (!response.ok) {
-    return jsonError(await readErrorMessage(response), response.status);
+    return jsonError(await readErrorMessage(response, "Storyboard"), response.status);
   }
 
   const payload = (await response.json()) as {

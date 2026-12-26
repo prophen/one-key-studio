@@ -15,7 +15,7 @@ export function assertOpenRouterHttpsUrl(
     throw new Error("URL must use https");
   }
 
-  if (!OPENROUTER_HOSTS.has(parsed.hostname)) {
+  if (parsed.port || parsed.username || parsed.password || !OPENROUTER_HOSTS.has(parsed.hostname)) {
     throw new Error("URL host is not an allowed OpenRouter host");
   }
 

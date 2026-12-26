@@ -13,6 +13,10 @@ import {
   shouldDropAudioAfterVisualChange,
 } from "@/lib/audio-result";
 import { blobToWavBase64 } from "@/lib/browser-audio";
+import { authorizationUrl, exchangeCode } from "@/lib/oauth";
+import { finishFilm, generateFilm, recipe, waitForShot, type Sources } from "@/lib/film";
+import EditingRoom from "./EditingRoom";
+import sample from "@/lib/sea-of-stars.json";
 import { PRESET_BRIEFS } from "@/lib/demo";
 import {
   audioCurl,
@@ -39,6 +43,12 @@ import type {
   VideoPollResponse,
   VideoSubmitResponse,
 } from "@/lib/types";
+
+const SHOT_EXAMPLES = [
+  { title: "Paper fox", idea: "A folded paper fox jumps out of a storybook, leaving tiny ink footprints on the white desk." },
+  { title: "Night train", idea: "From a train window at midnight, we see a blue whale glide past the moon over a sleeping town." },
+  { title: "Pocket garden", idea: "Close up on a brass pocket watch. A tiny red poppy blooms between the ticking gears." },
+];
 
 const EMPTY_STORYBOARD: Storyboard = {
   title: "",
@@ -72,12 +82,65 @@ function downloadUrl(url: string, filename: string) {
   link.click();
 }
 
-export default function StudioApp() {
+export default function StudioApp({ startNew = false }: { startNew?: boolean }) {
+  const [sampleOpen, setSampleOpen] = useState(!startNew);
+  const [draftStarted, setHasDraft] = useState(false);
   const [models, setModels] = useState<ModelsResponse | null>(null);
   const [liveAvailable, setLiveAvailable] = useState(false);
-  const [demoMode, setDemoMode] = useState(true);
+  const [apiKey, setApiKey] = useState("");
+  const [showConsent, setShowConsent] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const demoMode = !apiKey;
+
+  const [guided, setGuided] = useState(true);
+  const [phase, setPhase] = useState("");
+  const [making, setMaking] = useState(false);
+  const [sources, setSources] = useState<Sources | null>(null);
+  const [film, setFilm] = useState("");
+  const submittedFilm = useRef(false);
+
+  useEffect(() => {
+    if (film) return () => URL.revokeObjectURL(film);
+  }, [film]);
+
+  async function connect(idea: string) {
+    setConnecting(true);
+    try {
+      sessionStorage.setItem("studio.idea", idea);
+      window.location.assign(await authorizationUrl(window.location.origin, sessionStorage));
+    } catch {
+      setConnecting(false);
+      setError("Could not start OpenRouter sign-in. Allow session storage and use HTTPS.");
+    }
+  }
+
+  function beginSignIn() {
+    const idea = guided ? brief : "";
+    if (window.top === window.self) return void connect(idea);
+
+    // OpenRouter sign-in and its PKCE callback must share a top-level tab.
+    const tab = window.open("/?project=new&signin=1", "_blank");
+    if (!tab) {
+      setError("Allow a new tab for OpenRouter, or open Studio in its own tab.");
+      return;
+    }
+    const ready = (event: MessageEvent) => {
+      if (event.origin !== location.origin || event.source !== tab || event.data !== "studio.ready") return;
+      window.removeEventListener("message", ready);
+      tab.postMessage({ type: "studio.idea", idea }, location.origin);
+    };
+    window.addEventListener("message", ready);
+    window.setTimeout(() => window.removeEventListener("message", ready), 60000);
+  }
+
+  const pipelineHeaders = useMemo(() => {
+    const headers = new Headers({ "Content-Type": "application/json" });
+    if (apiKey) headers.set("Authorization", `Bearer ${apiKey}`);
+    return headers;
+  }, [apiKey]);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [brief, setBrief] = useState("");
+  const ideaRef = useRef<HTMLTextAreaElement>(null);
   const [storyboard, setStoryboard] = useState<Storyboard>(EMPTY_STORYBOARD);
   const [storyboardModel, setStoryboardModel] = useState("~google/gemini-flash-latest");
   const [imageModel, setImageModel] = useState("bytedance-seed/seedream-5-0-flash");
@@ -94,11 +157,14 @@ export default function StudioApp() {
   const [audioResultMode, setAudioResultMode] = useState<AudioMode | null>(null);
   const [audioResultScript, setAudioResultScript] = useState<string | null>(null);
   const [videoStatus, setVideoStatus] = useState<string>("idle");
+  const [videoError, setVideoError] = useState<string | null>(null);
   const [videoProgress, setVideoProgress] = useState<number | null>(null);
   const [busy, setBusy] = useState<StageId | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mic, setMic] = useState<"idle" | "requesting" | "recording" | "encoding">("idle");
   const [audioClip, setAudioClip] = useState<string | null>(null);
+  const hasDraft = draftStarted || Boolean(brief || audioClip || imageUrl || videoUrl || audioUrl) ||
+    Object.values(storyboard).some(Boolean);
   const [telemetry, setTelemetry] = useState<Record<StageId, Telemetry | null>>({
     storyboard: null,
     image: null,
@@ -120,25 +186,63 @@ export default function StudioApp() {
   useEffect(() => {
     let cancelled = false;
     async function load() {
+      const params = new URLSearchParams(window.location.search);
+      const returning = params.has("code") || params.has("error");
+      if (returning) {
+        window.history.replaceState(window.history.state, "", window.location.pathname);
+        setConnecting(true);
+      }
+      if (returning || params.get("project") === "new") {
+        setSampleOpen(false);
+        setHasDraft(returning);
+      }
       const [statusRes, modelsRes] = await Promise.all([
         fetch("/api/status"),
         fetch("/api/models"),
       ]);
       const status = (await statusRes.json()) as {
         liveAvailable: boolean;
-        demoDefault: boolean;
       };
       const catalog = (await modelsRes.json()) as ModelsResponse;
       if (cancelled) return;
+      if (!returning && params.has("signin") && window.opener && status.liveAvailable) {
+        const receive = (event: MessageEvent) => {
+          if (cancelled || event.source !== window.opener || event.origin !== location.origin ||
+              event.data?.type !== "studio.idea" || typeof event.data.idea !== "string") return;
+          window.removeEventListener("message", receive);
+          window.opener = null;
+          setBrief(event.data.idea);
+          void connect(event.data.idea);
+        };
+        window.addEventListener("message", receive);
+        window.opener.postMessage("studio.ready", location.origin);
+        setShowConsent(true);
+      }
+      if (returning) {
+        try {
+          setBrief(sessionStorage.getItem("studio.idea") ?? "");
+          sessionStorage.removeItem("studio.idea");
+          if (!status.liveAvailable) throw new Error("Demo only");
+          const key = await exchangeCode(params, sessionStorage);
+          if (cancelled) return;
+          setApiKey(key);
+          setSampleOpen(false);
+        } catch {
+          if (cancelled) return;
+          setError("OpenRouter wasn’t connected. Try signing in again.");
+        }
+      }
+      setConnecting(false);
       setLiveAvailable(status.liveAvailable);
-      setDemoMode(status.demoDefault);
       setModels(catalog);
-      if (catalog.storyboard[0]) setStoryboardModel(catalog.storyboard[0].id);
+      setStoryboardModel(recipe.storyboard);
       if (catalog.image[0]) setImageModel(catalog.image[0].id);
       if (catalog.video[0]) setVideoModel(catalog.video[0].id);
       if (catalog.audio[0]) setAudioModel(catalog.audio[0].id);
     }
-    load().catch((err: unknown) => {
+    Promise.resolve().then(() => { if (!cancelled) return load(); }).catch((err: unknown) => {
+      if (cancelled) return;
+      setConnecting(false);
       setError(err instanceof Error ? err.message : "Failed to load models");
     });
     return () => {
@@ -158,6 +262,10 @@ export default function StudioApp() {
       if (pollTimerRef.current) window.clearTimeout(pollTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (videoUrl?.startsWith("blob:")) return () => URL.revokeObjectURL(videoUrl);
+  }, [videoUrl]);
 
   const audioOptions = useMemo(() => {
     if (!models) return [];
@@ -200,8 +308,8 @@ export default function StudioApp() {
     aspectRatio,
     duration: clipDuration,
     resolution: clipResolution,
-    imageUrl: imageUrl && !imageUrl.startsWith("data:") ? imageUrl : "",
-    videoUrl: providerVideoUrl ?? (videoUrl && videoUrl.startsWith("http") ? videoUrl : ""),
+    imageUrl: !guided && imageUrl && !imageUrl.startsWith("data:") ? imageUrl : "",
+    videoUrl: guided ? "" : providerVideoUrl ?? (videoUrl && videoUrl.startsWith("http") ? videoUrl : ""),
     audioMode,
     hasAudioClip: Boolean(audioClip),
   };
@@ -284,7 +392,8 @@ export default function StudioApp() {
     try {
       const response = await fetch("/api/pipeline/storyboard", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: pipelineHeaders,
+        redirect: "error",
         body: JSON.stringify({
           demoMode,
           model: storyboardModel,
@@ -313,6 +422,7 @@ export default function StudioApp() {
   }
 
   function clearClipResults() {
+    setVideoError(null);
     setVideoProgress(null);
     if (shouldDropAudioAfterVisualChange(audioResultMode, audioResultScript, storyboard.narrationScript)) {
       setAudioUrl(null);
@@ -330,7 +440,8 @@ export default function StudioApp() {
     try {
       const response = await fetch("/api/pipeline/image", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: pipelineHeaders,
+        redirect: "error",
         body: JSON.stringify({
           demoMode,
           model: imageModel,
@@ -357,7 +468,8 @@ export default function StudioApp() {
       const tick = async (): Promise<void> => {
         const response = await fetch("/api/pipeline/video/poll", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: pipelineHeaders,
+          redirect: "error",
           body: JSON.stringify({
             demoMode,
             pollingUrl: job.polling_url,
@@ -370,14 +482,28 @@ export default function StudioApp() {
         setVideoStatus(data.status);
         setVideoProgress(data.progress);
         if (data.status === "completed" && data.playableUrl) {
-          setVideoUrl(data.playableUrl);
+          if (data.playableUrl.startsWith("/api/pipeline/video/proxy?")) {
+            const clip = await fetch(data.playableUrl, {
+              headers: pipelineHeaders,
+              redirect: "error",
+              cache: "no-store",
+            });
+            if (!clip.ok) throw new Error("Unable to load your clip.");
+            if (clip.headers.get("content-type")?.includes("application/json")) {
+              setVideoUrl((await clip.json()).signedUrl);
+            } else {
+              setVideoUrl(URL.createObjectURL(await clip.blob()));
+            }
+          } else {
+            setVideoUrl(data.playableUrl);
+          }
           setProviderVideoUrl(data.providerVideoUrl);
           setBusy(null);
           return;
         }
         if (["failed", "cancelled", "expired"].includes(data.status)) {
           setBusy(null);
-          setError(data.error || `Video job ${data.status}`);
+          setVideoError(`Video job ${data.status}. Check OpenRouter Logs for details.`);
           return;
         }
         await new Promise<void>((resolve) => {
@@ -387,7 +513,7 @@ export default function StudioApp() {
       };
       await tick();
     },
-    [demoMode, videoModel],
+    [demoMode, videoModel, pipelineHeaders],
   );
 
   async function runVideo() {
@@ -397,14 +523,15 @@ export default function StudioApp() {
     }
     setBusy("video");
     setError(null);
-    setVideoUrl(null);
-    setProviderVideoUrl(null);
-    setVideoStatus("pending");
-    clearClipResults();
+    setVideoError(null);
+    setVideoProgress(null);
+    setVideoStatus("submitting");
+    let submitted = false;
     try {
       const response = await fetch("/api/pipeline/video", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: pipelineHeaders,
+        redirect: "error",
         body: JSON.stringify({
           demoMode,
           model: videoModel,
@@ -415,13 +542,25 @@ export default function StudioApp() {
           aspectRatio: clipAspect,
         }),
       });
+      if (response.status === 413) {
+        throw new Error("Video request too large (413). Use a smaller keyframe or shorter motion prompt.");
+      }
+      if (!response.headers.get("content-type")?.includes("application/json")) {
+        throw new Error(`No video confirmation (HTTP ${response.status}). Check OpenRouter Logs before retrying.`);
+      }
       const job = await readJson<VideoSubmitResponse>(response);
+      submitted = true;
+      setVideoUrl(null);
+      setProviderVideoUrl(null);
+      clearClipResults();
       updateTelemetry("video", job.telemetry);
       setVideoStatus(job.status);
       await pollVideo(job);
     } catch (err) {
       setBusy(null);
-      setError(err instanceof Error ? err.message : "Video generation failed");
+      setVideoStatus(submitted ? "status unavailable" : "submission failed");
+      const message = err instanceof Error ? err.message : "Video generation failed";
+      setVideoError(submitted ? `${message} The clip was submitted. Check OpenRouter Logs before starting another.` : message);
     }
   }
 
@@ -435,7 +574,8 @@ export default function StudioApp() {
     try {
       const response = await fetch("/api/pipeline/audio", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: pipelineHeaders,
+        redirect: "error",
         body: JSON.stringify({
           demoMode,
           model: selectedAudioModel,
@@ -471,62 +611,193 @@ export default function StudioApp() {
     window.setTimeout(() => setCopied(null), 1200);
   }
 
-  const modeLabel = demoMode || !liveAvailable ? "Demo Mode" : "Live Mode";
+  function startProject(voice?: number) {
+    if (hasDraft && !window.confirm("Replace your current project? Unsaved edits will be lost.")) return;
+    const copy = voice !== undefined;
+    setGuided(!copy);
+    setPhase("");
+    setSources(null);
+    setFilm("");
+    submittedFilm.current = false;
+    setBrief(copy ? (sample[0].body.messages?.[0].content ?? "") : "");
+    const narrationScript = copy ? (sample[voice].body.input ?? "") : "";
+    setStoryboard(copy ? {
+      title: "Sea of Stars (copy)",
+      visualPrompt: sample[0].shot ?? "",
+      motionPrompt: sample[3].body.prompt ?? "",
+      narrationScript,
+    } : EMPTY_STORYBOARD);
+    setStoryboardModel(copy ? sample[0].body.model : recipe.storyboard);
+    setImageModel(copy ? sample[2].body.model : models?.image[0]?.id ?? sample[1].body.model);
+    setVideoModel(copy ? sample[3].body.model : models?.video[0]?.id ?? sample[3].body.model);
+    setAudioModel(copy ? sample[voice].body.model : models?.audio[0]?.id ?? sample[4].body.model);
+    setAudioClip(null);
+    setAudioMode("tts");
+    setAspectRatio("16:9");
+    setDuration(4);
+    setResolution("720p");
+    setImageUrl(copy ? "/sample/seed.jpg" : null);
+    setProviderVideoUrl(null);
+    setVideoUrl(copy ? "/sample/silent.mp4" : null);
+    setVideoStatus(copy ? "completed" : "idle");
+    setVideoError(null);
+    setVideoProgress(null);
+    setAudioUrl(copy ? (voice === 4 ? "/sample/kokoro.mp3" : "/sample/voxtral.mp3") : null);
+    setAudioResultMode(copy ? "tts" : null);
+    setAudioResultScript(copy ? narrationScript : null);
+    setError(null);
+    setTelemetry({ storyboard: null, image: null, video: null, audio: null });
+    setHasDraft(true);
+    setSampleOpen(false);
+    setShowConsent(false);
+    window.scrollTo(0, 0);
+  }
+
+  async function makeFilm() {
+    if (!apiKey || making || !brief.trim() || film) return;
+    if (submittedFilm.current && !sources) return;
+    submittedFilm.current = true;
+    setMaking(true);
+    setError(null);
+    let media = sources;
+    try {
+      if (!media) {
+        media = await generateFilm(brief.trim(), pipelineHeaders, {
+          step: setPhase, result: updateTelemetry, story: setStoryboard,
+          still: setImageUrl, voice: setAudioUrl, clip: setVideoUrl,
+        });
+        setSources(media);
+      }
+      setPhase("Checking the shot");
+      await waitForShot(media, pipelineHeaders, { step: setPhase, result: updateTelemetry, clip: setVideoUrl });
+      setPhase("Combining picture and narration");
+      setFilm(await finishFilm(media, pipelineHeaders));
+      setPhase("Film ready");
+    } catch (err) {
+      setPhase(media ? "No finished MP4 yet. You can check this same job again without paying for a new shot."
+        : "Stopped. Completed calls may have cost credits. Check OpenRouter Logs before starting another project.");
+      setError(err instanceof Error ? err.message : "Could not finish the film.");
+    } finally {
+      setMaking(false);
+    }
+  }
+
+  const locked = making || busy !== null || connecting || mic !== "idle";
 
   return (
-    <div className="min-h-screen bg-[#07090f] text-slate-100">
-      <header className="sticky top-0 z-20 border-b border-white/10 bg-[#07090f]/90 backdrop-blur">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-4 py-3">
-          <div>
-            <p className="hidden text-[11px] uppercase tracking-[0.28em] text-cyan-300/80 sm:block">
-              OpenRouter multimodal cookbook
-            </p>
-            <h1 className="text-xl font-semibold tracking-tight">One-Key Studio</h1>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 text-xs sm:gap-3">
-            <span
-              className={`rounded-full px-3 py-1 text-xs font-medium ${
-                modeLabel === "Live Mode"
-                  ? "bg-emerald-400/15 text-emerald-300"
-                  : "bg-amber-400/15 text-amber-200"
-              }`}
-            >
-              {modeLabel}
-            </span>
-            <label className={liveAvailable ? "flex items-center gap-2 text-slate-300" : "hidden"}>
-              <input
-                type="checkbox"
-                checked={demoMode || !liveAvailable}
-                disabled={!liveAvailable}
-                onChange={(event) => setDemoMode(event.target.checked)}
-              />
-              Demo Mode
-            </label>
-            <a
-              href="/cookbook"
-              className="rounded-full border border-white/15 px-3 py-1 text-sm text-slate-200 hover:border-cyan-300/60"
-            >
-              Cookbook
-            </a>
-            <button
-              type="button"
-              className="rounded-full border border-white/15 px-3 py-1 text-sm lg:hidden"
-              onClick={() => setInspectorOpen(true)}
-            >
-              Inspector
-            </button>
-          </div>
-        </div>
+    <div className="studio">
+      <header className="project-nav">
+        <button className="studio-brand" disabled={locked} onClick={() => setSampleOpen(true)}>
+          <span className="sr-only">One-Key Studio</span>
+        </button>
+        <button disabled={locked} onClick={() => startProject()}>+ New project</button>
+        <small className="ml-auto">{demoMode ? (!sampleOpen && guided ? "Not connected" : "Free preview") : "Live · your credits"}</small>
+        <button className="account" disabled={locked} onClick={() => {
+          if (demoMode) setShowConsent(!showConsent);
+          else setApiKey("");
+          setError(null);
+          window.scrollTo(0, 0);
+        }}>
+          {!demoMode ? "Disconnect" : showConsent ? "Cancel" : "Connect OpenRouter"}
+        </button>
       </header>
-
-      <main className="mx-auto grid max-w-[1440px] gap-6 px-4 py-6 lg:grid-cols-[minmax(0,1fr)_380px]">
-        <section className="min-w-0 space-y-5">
+      <div className="mx-auto max-w-[1440px] space-y-4 px-[3%]">
+          {connecting && <p role="status">Connecting to OpenRouter…</p>}
+          {showConsent && (
+            <section className="space-y-3 rounded-lg border border-amber-300/30 bg-amber-300/5 p-5 text-sm">
+              <h2 className="font-semibold">Live generations spend your OpenRouter credits.</h2>
+              <p className="text-slate-300">
+                Sign in at OpenRouter to authorize a new key. We suggest a $1 limit and one-hour expiry;
+                you can change both there. Signing in keeps your new film idea, but clears generated files and manual edits.
+              </p>
+              <p className="text-slate-300">
+                This tab holds the key in memory and sends it through the studio server for live requests.
+                Disconnecting or reloading clears it here. You can revoke it in{" "}
+                <a className="text-amber-200 underline" href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">OpenRouter settings</a>.
+              </p>
+              <button type="button" disabled={!liveAvailable || locked} onClick={beginSignIn}
+                className="rounded-lg bg-amber-200 px-4 py-2 font-medium text-slate-950">
+                {liveAvailable ? "Continue to OpenRouter" : "Sign-in disabled in this private preview"}
+              </button>
+            </section>
+          )}
           {error ? (
-            <div className="rounded-2xl border border-rose-400/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">
+            <div className="rounded-lg border border-rose-400/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">
               {error}
             </div>
           ) : null}
 
+      </div>
+      {sampleOpen ? (
+        <>
+          {hasDraft && <button className="room-link mx-[3%] mt-3" onClick={() => setSampleOpen(false)}>Return to draft</button>}
+          <EditingRoom onCopy={startProject} />
+        </>
+      ) : (
+        <>
+          <nav className="mx-auto flex max-w-[1440px] flex-wrap gap-5 px-4 pt-5 text-sm">
+            <button className="room-link" disabled={locked} onClick={() => setSampleOpen(true)}>Open Sea of Stars sample</button>
+            <a className="room-link" href="/cookbook">Cookbook</a>
+            <button className="room-link lg:hidden" onClick={() => setInspectorOpen(true)}>Inspector</button>
+          </nav>
+          <main className="mx-auto grid max-w-[1440px] gap-6 px-4 py-6 lg:grid-cols-[minmax(0,1fr)_380px]">
+            <section className="min-w-0 space-y-5">
+          {guided ? (
+            <article className="space-y-4 rounded-lg border border-[#353b42] bg-[#1b2026] p-5">
+              <h1 className="text-2xl font-semibold">{storyboard.title || "New film"}</h1>
+              {film ? (
+                <>
+                  <video className="w-full rounded-md" src={film} controls playsInline />
+                  <a className="room-link" href={film} download="studio-film.mp4">Download narrated MP4</a>
+                </>
+              ) : (
+                <>
+                  <label className="block" htmlFor="idea">What happens in your shot?</label>
+                  <textarea ref={ideaRef} id="idea" value={brief} maxLength={1000} disabled={making || !!phase}
+                    onChange={event => { setBrief(event.target.value); setHasDraft(true); }}
+                    placeholder="A paper fox steps off the page and into the snow."
+                    className="min-h-32 w-full rounded-md border border-[#515860] bg-[#15191e] p-4" />
+                  {!phase && (
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+                      <span className="text-[#b7bec5]">Try an example:</span>
+                      {SHOT_EXAMPLES.map(({ title, idea }) => (
+                        <button key={title} type="button" className="room-link" disabled={locked}
+                          onClick={() => {
+                            if (brief && brief !== idea && !window.confirm(`Replace your current idea with this example?\n\n${idea}`)) return;
+                            setBrief(idea);
+                            setHasDraft(true);
+                            ideaRef.current?.focus();
+                          }}>
+                          {title}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <p className="text-sm text-[#b7bec5]">Gemini writes one line. Kokoro reads it. Seedream draws the first frame and Veo animates it. You get one narrated 720p MP4.</p>
+                  <p className="text-sm">About $0.15 in OpenRouter credits for a 4-second shot. Estimate based on sample rates, not a cap. No automatic retries.</p>
+                  {demoMode ? (
+                    <button className="edit-copy" disabled={locked || !liveAvailable}
+                      onClick={() => { setShowConsent(true); window.scrollTo(0, 0); }}>
+                      Connect OpenRouter to make this film
+                    </button>
+                  ) : !phase || making || sources ? (
+                    <button className="edit-copy" disabled={locked || !brief.trim()} onClick={makeFilm}>
+                      {making ? "Making film…" : sources ? "Check shot and finish · Free" : "Make film · about $0.15"}
+                    </button>
+                  ) : null}
+                  {!phase && <button className="room-link text-sm" disabled={locked} onClick={() => setGuided(false)}>
+                    Choose models and run steps manually
+                  </button>}
+                </>
+              )}
+              <p role="status" className="text-[#ffcc76]">{phase}</p>
+              {storyboard.narrationScript && <p>{storyboard.narrationScript}</p>}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {!film && imageUrl && <img className="w-full rounded-md" alt="Generated first frame" src={imageUrl} />}
+              {!film && !making && audioUrl && <audio controls src={audioUrl} />}
+              {!film && !making && videoUrl && <video controls playsInline src={videoUrl} />}
+            </article>
+          ) : <>
           <StageCard
             index="01"
             title="Voice note or text brief → storyboard"
@@ -538,7 +809,7 @@ export default function StudioApp() {
                   key={preset.id}
                   type="button"
                   onClick={() => setBrief(preset.brief)}
-                  className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-sm hover:border-cyan-300/50"
+                  className="rounded-md border border-white/10 bg-white/5 px-3 py-1.5 text-sm hover:border-amber-300/50"
                 >
                   {preset.label}
                 </button>
@@ -548,7 +819,7 @@ export default function StudioApp() {
               value={brief}
               onChange={(event) => setBrief(event.target.value)}
               placeholder="Describe a fictional scene, or record a short voice note."
-              className="mt-3 min-h-28 w-full rounded-2xl border border-white/10 bg-black/30 p-3 text-sm outline-none focus:border-cyan-300/50"
+              className="mt-3 min-h-28 w-full rounded-lg border border-white/10 bg-black/30 p-3 text-sm outline-none focus:border-amber-300/50"
             />
             <div className="mt-3 flex flex-wrap items-center gap-3">
               <ModelSelect
@@ -561,7 +832,7 @@ export default function StudioApp() {
                 <button
                   type="button"
                   onClick={stopRecording}
-                  className="rounded-full bg-rose-500 px-4 py-2 text-sm font-medium"
+                  className="rounded-md bg-rose-500 px-4 py-2 text-sm font-medium"
                 >
                   Stop recording
                 </button>
@@ -570,22 +841,22 @@ export default function StudioApp() {
                   type="button"
                   onClick={startRecording}
                   disabled={mic !== "idle" || busy !== null}
-                  className="rounded-full border border-white/15 px-4 py-2 text-sm"
+                  className="rounded-md border border-white/15 px-4 py-2 text-sm"
                 >
                   {mic === "requesting" ? "Waiting for microphone…" : mic === "encoding"
                     ? "Preparing WAV…" : audioClip ? "Re-record voice note" : "Record voice note"}
                 </button>
               )}
               {audioClip ? (
-                <span className="text-xs text-cyan-200">
+                <span className="text-xs text-amber-200">
                   WAV clip ready · <button type="button" className="underline" onClick={() => setAudioClip(null)}>Remove</button>
                 </span>
               ) : null}
               <button
                 type="button"
-                disabled={busy !== null || mic !== "idle"}
+                disabled={connecting || busy !== null || mic !== "idle"}
                 onClick={runStoryboard}
-                className="ml-auto rounded-full bg-cyan-300 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50"
+                className="ml-auto rounded-md bg-amber-300 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50"
               >
                 {busy === "storyboard" ? "Writing storyboard…" : "Generate storyboard"}
               </button>
@@ -615,6 +886,7 @@ export default function StudioApp() {
               />
               <Field
                 label="Motion prompt"
+                id="motion-prompt"
                 value={storyboard.motionPrompt}
                 onChange={(value) =>
                   setStoryboard((prev) => ({ ...prev, motionPrompt: value }))
@@ -652,13 +924,13 @@ export default function StudioApp() {
                 type="button"
                 disabled={busy !== null || !storyboard.visualPrompt}
                 onClick={runImage}
-                className="ml-auto rounded-full bg-cyan-300 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50"
+                className="ml-auto rounded-md bg-amber-300 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50"
               >
                 {busy === "image" ? "Rendering keyframe…" : "Generate keyframe"}
               </button>
             </div>
             {imageUrl ? (
-              <div className="mt-4 overflow-hidden rounded-2xl border border-white/10 bg-black/40">
+              <div className="mt-4 overflow-hidden rounded-lg border border-white/10 bg-black/40">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={imageUrl}
@@ -669,7 +941,7 @@ export default function StudioApp() {
                   <button
                     type="button"
                     onClick={() => downloadUrl(imageUrl, "one-key-keyframe.png")}
-                    className="rounded-full border border-white/15 px-3 py-1 text-sm"
+                    className="rounded-md border border-white/15 px-3 py-1 text-sm"
                   >
                     Download image
                   </button>
@@ -724,23 +996,32 @@ export default function StudioApp() {
                 type="button"
                 disabled={busy !== null || !imageUrl}
                 onClick={runVideo}
-                className="ml-auto rounded-full bg-cyan-300 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50"
+                className="ml-auto rounded-md bg-amber-300 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50"
               >
                 {busy === "video" ? "Animating…" : "Generate clip"}
               </button>
             </div>
             <p className="mt-3 text-sm text-slate-400">
-              Status: <span className="text-cyan-200">{videoStatus}</span>
+              Status: <span className="text-amber-200">{videoStatus}</span>
               {videoProgress !== null ? ` · ${videoProgress}%` : ""}
             </p>
+            {videoError && (
+              <div className="mt-2 text-sm text-rose-200">
+                <p role="alert">{videoError}</p>
+                {videoStatus === "submission failed" && (
+                  <a href="#motion-prompt" className="mt-2 inline-block underline">Edit motion prompt</a>
+                )}
+              </div>
+            )}
             {videoUrl ? (
-              <div className="mt-4 overflow-hidden rounded-2xl border border-white/10 bg-black/40">
+              <div className="mt-4 overflow-hidden rounded-lg border border-white/10 bg-black/40">
+                {videoStatus !== "completed" && <p className="p-2 text-sm">Previous clip</p>}
                 <video src={videoUrl} playsInline controls className="w-full" />
                 <div className="flex justify-end p-3">
                   <a
                     href={videoUrl}
                     download="one-key-clip.mp4"
-                    className="rounded-full border border-white/15 px-3 py-1 text-sm"
+                    className="rounded-md border border-white/15 px-3 py-1 text-sm"
                   >
                     Download video
                   </a>
@@ -757,18 +1038,18 @@ export default function StudioApp() {
             subtitle="POST /api/v1/audio/speech for TTS, or video_url Foley on Seed Audio 1.5."
           >
             <div className="flex flex-wrap items-center gap-3">
-              <div className="flex rounded-full border border-white/10 p-1 text-sm">
+              <div className="flex rounded-md border border-white/10 p-1 text-sm">
                 <button
                   type="button"
                   onClick={() => setAudioMode("tts")}
-                  className={`rounded-full px-3 py-1 ${audioMode === "tts" ? "bg-white/10" : ""}`}
+                  className={`rounded-md px-3 py-1 ${audioMode === "tts" ? "bg-white/10" : ""}`}
                 >
                   TTS Narration
                 </button>
                 <button
                   type="button"
                   onClick={() => setAudioMode("foley")}
-                  className={`rounded-full px-3 py-1 ${audioMode === "foley" ? "bg-white/10" : ""}`}
+                  className={`rounded-md px-3 py-1 ${audioMode === "foley" ? "bg-white/10" : ""}`}
                 >
                   Video-Matched Foley
                 </button>
@@ -788,7 +1069,7 @@ export default function StudioApp() {
                   (audioMode === "foley" && !demoMode && !providerVideoUrl)
                 }
                 onClick={runAudio}
-                className="ml-auto rounded-full bg-cyan-300 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50"
+                className="ml-auto rounded-md bg-amber-300 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50"
               >
                 {busy === "audio" ? "Scoring audio…" : "Generate audio"}
               </button>
@@ -797,16 +1078,16 @@ export default function StudioApp() {
               <p className="mt-3 text-sm text-amber-200">Generate a clip before adding Foley.</p>
             ) : null}
             {videoUrl ? (
-              <video src={videoUrl} playsInline controls className="mt-4 w-full rounded-2xl border border-white/10" />
+              <video src={videoUrl} playsInline controls className="mt-4 w-full rounded-lg border border-white/10" />
             ) : null}
             {audioUrl && narrationStillMatches(audioResultMode, audioResultScript, storyboard.narrationScript) ? (
-              <div className="mt-4 rounded-2xl border border-white/10 bg-black/30 p-4">
+              <div className="mt-4 rounded-lg border border-white/10 bg-black/30 p-4">
                 <audio src={audioUrl} controls className="w-full" />
                 <div className="mt-3 flex justify-end">
                   <a
                     href={audioUrl}
-                    download="one-key-audio.wav"
-                    className="rounded-full border border-white/15 px-3 py-1 text-sm"
+                    download={audioUrl.startsWith("/sample/") ? "one-key-audio.mp3" : "one-key-audio.wav"}
+                    className="rounded-md border border-white/15 px-3 py-1 text-sm"
                   >
                     Download audio
                   </a>
@@ -816,6 +1097,7 @@ export default function StudioApp() {
               <EmptyPreview label="Narration or Foley playback lands here." />
             )}
           </StageCard>
+          </>}
         </section>
 
         <aside className="hidden lg:block">
@@ -829,6 +1111,8 @@ export default function StudioApp() {
           />
         </aside>
       </main>
+        </>
+      )}
 
       {inspectorOpen ? (
         <div className="fixed inset-0 z-30 bg-black/70 p-4 lg:hidden">
@@ -861,7 +1145,7 @@ function StageCard(props: {
 }) {
   return (
     <article className="rounded-3xl border border-white/10 bg-white/[0.03] p-5 shadow-[0_0_80px_rgba(8,47,73,0.25)]">
-      <p className="text-xs uppercase tracking-[0.24em] text-cyan-300/80">Stage {props.index}</p>
+      <p className="text-xs uppercase tracking-[0.24em] text-amber-300/80">Stage {props.index}</p>
       <h2 className="mt-1 text-lg font-semibold">{props.title}</h2>
       <p className="mb-4 text-sm text-slate-400">{props.subtitle}</p>
       {props.children}
@@ -894,6 +1178,7 @@ function ModelSelect(props: {
 }
 
 function Field(props: {
+  id?: string;
   label: string;
   value: string;
   onChange: (value: string) => void;
@@ -904,15 +1189,16 @@ function Field(props: {
       {props.label}
       {props.multiline ? (
         <textarea
+          id={props.id}
           value={props.value}
           onChange={(event) => props.onChange(event.target.value)}
-          className="mt-2 min-h-24 w-full rounded-2xl border border-white/10 bg-black/30 p-3 text-sm normal-case tracking-normal text-slate-100 outline-none focus:border-cyan-300/50"
+          className="mt-2 min-h-24 w-full rounded-lg border border-white/10 bg-black/30 p-3 text-sm normal-case tracking-normal text-slate-100 outline-none focus:border-amber-300/50"
         />
       ) : (
         <input
           value={props.value}
           onChange={(event) => props.onChange(event.target.value)}
-          className="mt-2 w-full rounded-2xl border border-white/10 bg-black/30 p-3 text-sm normal-case tracking-normal text-slate-100 outline-none focus:border-cyan-300/50"
+          className="mt-2 w-full rounded-lg border border-white/10 bg-black/30 p-3 text-sm normal-case tracking-normal text-slate-100 outline-none focus:border-amber-300/50"
         />
       )}
     </label>
@@ -921,7 +1207,7 @@ function Field(props: {
 
 function EmptyPreview({ label }: { label: string }) {
   return (
-    <div className="mt-4 rounded-2xl border border-dashed border-white/10 px-4 py-10 text-center text-sm text-slate-500">
+    <div className="mt-4 rounded-lg border border-dashed border-white/10 px-4 py-10 text-center text-sm text-slate-500">
       {label}
     </div>
   );
@@ -950,18 +1236,18 @@ function Inspector(props: {
   return (
     <div className="space-y-3 rounded-3xl border border-white/10 bg-[#0b1020] p-4 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:overflow-auto">
       <div>
-        <p className="text-xs uppercase tracking-[0.24em] text-cyan-300/80">Live pipeline inspector</p>
+        <p className="text-xs uppercase tracking-[0.24em] text-amber-300/80">Live pipeline inspector</p>
         <h2 className="text-lg font-semibold">Every call, one key</h2>
       </div>
       {(Object.keys(STAGE_META) as StageId[]).map((stage) => {
         const item = props.telemetry[stage];
         const tab = props.snippetTab[stage];
         return (
-          <section key={stage} className="rounded-2xl border border-white/10 bg-black/20 p-3">
+          <section key={stage} className="rounded-lg border border-white/10 bg-black/20 p-3">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-medium">{STAGE_META[stage].label}</h3>
               {item?.demo ? (
-                <span className="rounded-full bg-amber-400/15 px-2 py-0.5 text-[11px] text-amber-200">
+                <span className="rounded-md bg-amber-400/15 px-2 py-0.5 text-[11px] text-amber-200">
                   Demo Data
                 </span>
               ) : null}
@@ -977,7 +1263,7 @@ function Inspector(props: {
                 label="Usage"
                 value={
                   item?.usage
-                    ? `${item.usage.total_tokens ?? "—"} tok · $${item.usage.cost ?? 0}`
+                    ? `${item.usage.total_tokens ?? "—"} tok · ${item.usage.cost == null ? "cost unavailable" : "$" + item.usage.cost}`
                     : "—"
                 }
               />
@@ -986,14 +1272,14 @@ function Inspector(props: {
               <button
                 type="button"
                 onClick={() => props.onCopy(stage, "ts")}
-                className={`rounded-full px-2 py-1 text-[11px] ${tab === "ts" ? "bg-white/10" : "text-slate-400"}`}
+                className={`rounded-md px-2 py-1 text-[11px] ${tab === "ts" ? "bg-white/10" : "text-slate-400"}`}
               >
                 {props.copied === stage + "ts" ? "Copied TypeScript" : "Copy TypeScript"}
               </button>
               <button
                 type="button"
                 onClick={() => props.onCopy(stage, "curl")}
-                className={`rounded-full px-2 py-1 text-[11px] ${tab === "curl" ? "bg-white/10" : "text-slate-400"}`}
+                className={`rounded-md px-2 py-1 text-[11px] ${tab === "curl" ? "bg-white/10" : "text-slate-400"}`}
               >
                 {props.copied === stage + "curl" ? "Copied curl" : "Copy curl"}
               </button>
