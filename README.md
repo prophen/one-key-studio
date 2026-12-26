@@ -34,6 +34,8 @@ Live video jobs return a `polling_url`. The poll route accepts only `https` URLs
 
 ## Quickstart
 
+Linux x64 uses bundled FFmpeg and FFprobe. On other platforms install both tools on PATH before starting Studio (on macOS, run `brew install ffmpeg`). Development and production builds check the tools before generation.
+
 ```bash
 npm install
 cp .env.example .env.local

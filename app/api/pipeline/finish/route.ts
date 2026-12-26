@@ -50,8 +50,6 @@ async function media(raw: string, limit: number, key?: string) {
 export async function POST(request: Request) {
   const key = getApiKey(request);
   if (!key) return jsonError("Connect OpenRouter first.", 401);
-  const limited = enforceLiveRateLimit(request);
-  if (limited) return limited;
   try {
     const body = await bounded(new Response(request.body), 2 * maxVoice);
     const { job, narration }: Sources = JSON.parse(body.toString());
@@ -64,6 +62,9 @@ export async function POST(request: Request) {
     if (!response.ok) return jsonError("Could not retrieve your clip.", 502);
     const result = await response.json();
     if (result.id !== job.id || result.status !== "completed") return jsonError("Clip is not ready.");
+    // Charge the shared export budget only after the provider confirms the job.
+    const limited = enforceLiveRateLimit(request);
+    if (limited) return limited;
     const unsigned = result.unsigned_urls?.[0];
     if (unsigned) assertOpenRouterHttpsUrl(unsigned, "/api/v1/videos/");
     const video = await media(unsigned || result.urls?.[0], maxClip, unsigned ? key : undefined);

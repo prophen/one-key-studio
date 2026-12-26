@@ -84,7 +84,7 @@ function downloadUrl(url: string, filename: string) {
 
 export default function StudioApp({ startNew = false }: { startNew?: boolean }) {
   const [sampleOpen, setSampleOpen] = useState(!startNew);
-  const [hasDraft, setHasDraft] = useState(false);
+  const [draftStarted, setHasDraft] = useState(false);
   const [models, setModels] = useState<ModelsResponse | null>(null);
   const [liveAvailable, setLiveAvailable] = useState(false);
   const [apiKey, setApiKey] = useState("");
@@ -163,6 +163,8 @@ export default function StudioApp({ startNew = false }: { startNew?: boolean }) 
   const [error, setError] = useState<string | null>(null);
   const [mic, setMic] = useState<"idle" | "requesting" | "recording" | "encoding">("idle");
   const [audioClip, setAudioClip] = useState<string | null>(null);
+  const hasDraft = draftStarted || Boolean(brief || audioClip || imageUrl || videoUrl || audioUrl) ||
+    Object.values(storyboard).some(Boolean);
   const [telemetry, setTelemetry] = useState<Record<StageId, Telemetry | null>>({
     storyboard: null,
     image: null,
@@ -534,7 +536,7 @@ export default function StudioApp({ startNew = false }: { startNew?: boolean }) 
           demoMode,
           model: videoModel,
           prompt: storyboard.motionPrompt,
-          imageUrl: imageUrl.startsWith("/") ? new URL(imageUrl, window.location.origin).href : imageUrl,
+          imageUrl,
           duration: clipDuration,
           resolution: clipResolution,
           aspectRatio: clipAspect,

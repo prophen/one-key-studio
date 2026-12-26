@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { ENDPOINTS, getApiKey, OPENROUTER_HOSTS, shouldUseDemo } from "@/lib/config";
 import { createDemoJob } from "@/lib/demo-jobs";
 import { simulateLatency } from "@/lib/demo";
@@ -50,6 +52,9 @@ function isGeneratedMedia(url: URL) {
 }
 
 async function firstFrame(imageUrl: string): Promise<string | null> {
+  if (imageUrl === "/sample/seed.jpg") {
+    return frameData(await readFile(join(process.cwd(), "public/sample/seed.jpg")));
+  }
   if (/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(imageUrl)) {
     const encoded = imageUrl.slice(imageUrl.indexOf(",") + 1);
     if (encoded.length > 4 * Math.ceil(frameLimit / 3)) return null;

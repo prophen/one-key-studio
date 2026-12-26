@@ -53,7 +53,7 @@ function initialCookieName(jobId: string): string {
 
 // Concurrent first submissions can overwrite the shared cookie before either poll.
 export function initialJobCookie(jobId: string, sessionId: string, secure = false): string {
-  return `${initialCookieName(jobId)}=${encodeURIComponent(sessionId)}; Path=/api/pipeline/video; ${cookieSuffix(secure)}`;
+  return `${initialCookieName(jobId)}=${encodeURIComponent(sessionId)}; Path=/api/pipeline/; ${cookieSuffix(secure)}`;
 }
 
 export function createOwnershipToken(jobId: string, sessionId: string, apiKey: string): string {

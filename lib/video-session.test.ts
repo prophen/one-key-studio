@@ -159,7 +159,7 @@ test("compare the Veo submission with the recorded successful sample, without ge
     } }, { status: 400 });
   });
   const result = await submit(post({
-    prompt: sample.body.prompt, model: "google/veo-3.1-lite", imageUrl,
+    prompt: sample.body.prompt, model: "google/veo-3.1-lite", imageUrl: "/sample/seed.jpg",
     duration: 4, resolution: "720p", aspectRatio: "16:9",
   }));
   assert.equal(submissions, 1);

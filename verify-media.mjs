@@ -15,4 +15,12 @@ if (process.platform === "linux" && process.arch === "x64") {
   }
 } else if (process.env.VERCEL) {
   throw new Error("The film editor requires a Linux x64 build.");
+} else {
+  for (const binary of ["ffmpeg", "ffprobe"]) {
+    try {
+      execFileSync(binary, ["-version"]);
+    } catch {
+      throw new Error("Install FFmpeg and FFprobe on PATH before starting Studio.");
+    }
+  }
 }
