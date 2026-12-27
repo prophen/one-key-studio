@@ -1,4 +1,4 @@
-import { ENDPOINTS, getApiKey } from "@/lib/config";
+import { ENDPOINTS, isForcedDemoMode } from "@/lib/config";
 import {
   CURATED_AUDIO_MODELS,
   CURATED_FOLEY_MODELS,
@@ -130,7 +130,7 @@ async function fetchCatalog(url: string): Promise<CatalogModel[]> {
 function curatedResponse(): ModelsResponse {
   return {
     demoAvailable: true,
-    liveAvailable: Boolean(getApiKey()),
+    liveAvailable: !isForcedDemoMode(),
     source: "curated",
     storyboard: CURATED_STORYBOARD_MODELS,
     image: CURATED_IMAGE_MODELS,
@@ -141,10 +141,11 @@ function curatedResponse(): ModelsResponse {
 }
 
 export async function getModels(): Promise<ModelsResponse> {
+  if (isForcedDemoMode()) return curatedResponse();
   if (cache && cache.expiresAt > Date.now()) {
     return {
       ...cache.value,
-      liveAvailable: Boolean(getApiKey()),
+      liveAvailable: !isForcedDemoMode(),
     };
   }
 
@@ -183,7 +184,7 @@ export async function getModels(): Promise<ModelsResponse> {
 
     const value: ModelsResponse = {
       demoAvailable: true,
-      liveAvailable: Boolean(getApiKey()),
+      liveAvailable: !isForcedDemoMode(),
       source: "live-catalog",
       storyboard: preferCurated(storyboardLive, CURATED_STORYBOARD_MODELS, 12),
       image: preferCurated(imageLive, CURATED_IMAGE_MODELS, 16),

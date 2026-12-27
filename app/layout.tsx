@@ -1,6 +1,7 @@
-import type { Metadata } from "next";
+import { shareMetadata } from "@/lib/metadata";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import "./editing-room.css";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -12,11 +13,13 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-export const metadata: Metadata = {
-  title: "One-Key Studio",
-  description:
-    "A four-stage multimodal demo: voice or text to storyboard, keyframe art, image-to-video, and narration or Foley — all with one OpenRouter API key.",
-};
+export const metadata = shareMetadata(
+  "/",
+  "One-Key Studio",
+  "Turn a voice note or a few lines of text into a narrated short film. Try the free demo or use your own OpenRouter credits.",
+  "studio",
+  "One-Key Studio: a blue whale rises toward the moon above a lantern boat.",
+);
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (

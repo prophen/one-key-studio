@@ -1,4 +1,4 @@
-import { ENDPOINTS, shouldUseDemo } from "@/lib/config";
+import { ENDPOINTS, getApiKey, shouldUseDemo } from "@/lib/config";
 import { demoKeyframeSvg, simulateLatency } from "@/lib/demo";
 import {
   demoTelemetry,
@@ -52,11 +52,14 @@ export async function POST(request: Request) {
     });
   }
 
+  const apiKey = getApiKey(request);
+  if (!apiKey) return jsonError("Provide your OpenRouter key for Live Mode.", 401);
+
   const limited = enforceLiveRateLimit(request);
   if (limited) return limited;
 
   const startedAt = Date.now();
-  const response = await openRouterFetch(ENDPOINTS.images, {
+  const response = await openRouterFetch(apiKey, ENDPOINTS.images, {
     method: "POST",
     body: JSON.stringify({
       model,
@@ -67,7 +70,7 @@ export async function POST(request: Request) {
   });
 
   if (!response.ok) {
-    return jsonError(await readErrorMessage(response), response.status);
+    return jsonError(await readErrorMessage(response, "Keyframe"), response.status);
   }
 
   const payload = (await response.json()) as {

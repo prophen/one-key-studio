@@ -6,9 +6,9 @@ import { assertOpenRouterHttpsUrl } from "@/lib/ssrf";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
-  const apiKey = getApiKey();
+  const apiKey = getApiKey(request);
   if (!apiKey) {
-    return jsonError("Live video proxy requires OPENROUTER_API_KEY", 401);
+    return jsonError("Live video proxy requires your OpenRouter key", 401);
   }
 
   const { searchParams } = new URL(request.url);
@@ -29,6 +29,7 @@ export async function GET(request: Request) {
 
   const statusRes = await fetch(pollingUrl, {
     headers: openRouterHeaders(apiKey),
+    cache: "no-store",
     redirect: "error",
   });
   if (!statusRes.ok) {
@@ -42,7 +43,7 @@ export async function GET(request: Request) {
 
   const signed = job.urls?.[0];
   if (signed) {
-    return Response.redirect(signed, 302);
+    return Response.json({ signedUrl: signed }, { headers: { "Cache-Control": "private, no-store" } });
   }
 
   const unsigned = job.unsigned_urls?.[0];
@@ -63,6 +64,7 @@ export async function GET(request: Request) {
       Authorization: `Bearer ${apiKey}`,
       ...(range ? { Range: range } : {}),
     },
+    cache: "no-store",
     redirect: "error",
   });
 
@@ -72,7 +74,7 @@ export async function GET(request: Request) {
 
   const headers = new Headers({
     "Content-Type": videoRes.headers.get("Content-Type") || "video/mp4",
-    "Cache-Control": "private, max-age=60",
+    "Cache-Control": "private, no-store",
     "Accept-Ranges": videoRes.headers.get("Accept-Ranges") || "bytes",
   });
   const contentRange = videoRes.headers.get("Content-Range");

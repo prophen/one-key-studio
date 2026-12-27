@@ -1,4 +1,4 @@
-import { shouldUseDemo } from "@/lib/config";
+import { getApiKey, shouldUseDemo } from "@/lib/config";
 import { demoJobStatus, getDemoJob } from "@/lib/demo-jobs";
 import { demoTelemetry, openRouterFetch, readErrorMessage } from "@/lib/openrouter";
 import { jsonError } from "@/lib/parse";
@@ -56,6 +56,9 @@ export async function POST(request: Request) {
     return jsonError("Live video polling requires a configured API key and Demo Mode off");
   }
 
+  const apiKey = getApiKey(request);
+  if (!apiKey) return jsonError("Provide your OpenRouter key for Live Mode.", 401);
+
   if (!body.pollingUrl) return jsonError("pollingUrl is required");
   if (!body.jobId || !ownsJob(request, body.jobId, body.ownershipToken)) {
     return jsonError("This video job does not belong to the current session", 403);
@@ -69,9 +72,9 @@ export async function POST(request: Request) {
   }
 
   const startedAt = Date.now();
-  const response = await openRouterFetch(pollingUrl.toString(), { method: "GET" });
+  const response = await openRouterFetch(apiKey, pollingUrl.toString(), { method: "GET" });
   if (!response.ok) {
-    return jsonError(await readErrorMessage(response), response.status);
+    return jsonError(await readErrorMessage(response, "Video status"), response.status);
   }
 
   const payload = (await response.json()) as {
